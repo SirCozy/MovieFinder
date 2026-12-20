@@ -105,3 +105,7 @@
 .security-events>div{display:flex;justify-content:space-between;gap:12px;padding:11px 0;border-bottom:1px solid #ffffff12}
 .security-events b{font-size:11px;overflow-wrap:anywhere}.security-events span{color:#aaa;font-size:10px;text-align:right;flex:none}
 @media(max-width:700px){.security-summary{grid-template-columns:1fr 1fr}.security-events>div{align-items:flex-start;flex-direction:column;gap:4px}.security-events span{text-align:left}}
+
+/* GitHub OAuth admin sign-in link */
+.admin-login a.admin-refresh{text-decoration:none;justify-content:center;width:max-content;margin-top:20px}
+.admin-header{gap:12px;flex-wrap:wrap}
