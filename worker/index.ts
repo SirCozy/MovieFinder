@@ -59,7 +59,7 @@ function safeVideoFiles(files: unknown[]): Array<{name:string;format:string;size
     const file = raw as Record<string, unknown>;
     const name = String(file.name || "");
     const format = String(file.format || "").toLowerCase();
-    if (!name || name.startsWith("__") || file.private === "true" || !VIDEO_FORMATS.has(format)) continue;
+    if (!name || name.startsWith("__") || (file.private === "true" || file.private === true) || !VIDEO_FORMATS.has(format)) continue;
     if (!/\.(mp4|m4v|ogv|mkv|mov)$/i.test(name)) continue;
     const size = Number.parseInt(String(file.size || ""), 10);
     found.push({ name, format, size_bytes: Number.isFinite(size) && size > 0 ? size : null });
@@ -83,6 +83,55 @@ function evaluateRights(evidence: Record<string, unknown>) {
   return { availability_status: "free_verified", license_review_status: "approved", missing_evidence: [] as string[] };
 }
 
+
+const API_LIMITS: Record<string, { limit: number; windowSeconds: number }> = {
+  catalog: { limit: 30, windowSeconds: 60 },
+  downloads: { limit: 10, windowSeconds: 60 },
+  analytics: { limit: 60, windowSeconds: 60 },
+  sponsors: { limit: 60, windowSeconds: 60 },
+  donations: { limit: 5, windowSeconds: 3600 },
+};
+
+async function enforceApiLimit(request: Request, env: Env, bucket: string): Promise<Response | null> {
+  const policy = API_LIMITS[bucket];
+  if (!policy) return null;
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  const key = await sha256(`${ip}:${bucket}`);
+  await env.DB.prepare(`INSERT INTO api_rate_limits (bucket_key, window_started_at, request_count)
+    VALUES (?, unixepoch(), 1)
+    ON CONFLICT(bucket_key) DO UPDATE SET
+      request_count = CASE WHEN window_started_at <= unixepoch() - ? THEN 1 ELSE request_count + 1 END,
+      window_started_at = CASE WHEN window_started_at <= unixepoch() - ? THEN unixepoch() ELSE window_started_at END`)
+    .bind(key, policy.windowSeconds, policy.windowSeconds).run();
+  const row = await env.DB.prepare("SELECT request_count FROM api_rate_limits WHERE bucket_key=?")
+    .bind(key).first<{request_count:number}>();
+  if (Number(row?.request_count || 0) <= policy.limit) return null;
+  await env.DB.prepare("INSERT INTO security_events (event_type, endpoint, ip_hash) VALUES ('rate_limit_blocked', ?, ?)")
+    .bind(new URL(request.url).pathname, key).run();
+  return new Response(JSON.stringify({ detail: "Too many requests. Please wait and try again." }), {
+    status: 429,
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Retry-After": String(policy.windowSeconds) },
+  });
+}
+
+async function adminSecurity(env: Env) {
+  const [summary, recent] = await Promise.all([
+    env.DB.prepare(`SELECT COUNT(*) AS blocked_requests,
+      COUNT(DISTINCT ip_hash) AS unique_clients
+      FROM security_events WHERE created_at >= datetime('now', '-24 hours') AND event_type='rate_limit_blocked'`)
+      .first<{blocked_requests:number;unique_clients:number}>(),
+    env.DB.prepare(`SELECT endpoint, COUNT(*) AS attempts, MAX(created_at) AS last_seen
+      FROM security_events WHERE created_at >= datetime('now', '-24 hours')
+      AND event_type='rate_limit_blocked' GROUP BY endpoint ORDER BY attempts DESC LIMIT 20`)
+      .all<{endpoint:string;attempts:number;last_seen:string}>(),
+  ]);
+  return json({
+    window: "24h",
+    blocked_requests: Number(summary?.blocked_requests || 0),
+    unique_clients: Number(summary?.unique_clients || 0),
+    by_endpoint: recent.results || [],
+  });
+}
 
 const DONATION_MIN_KOBO = 50000;
 const DONATION_MAX_KOBO = 50000000;
@@ -471,8 +520,10 @@ async function sponsorPlacements(request: Request, env: Env): Promise<Response> 
   const label = String(body?.label || "Sponsored").trim();
   const creative = safeHttpsUrl(body?.creative_url);
   const destination = safeHttpsUrl(body?.destination_url);
-  const starts = body?.starts_at ? String(body.starts_at).trim() : null;
-  const ends = body?.ends_at ? String(body.ends_at).trim() : null;
+  const startsInput = body?.starts_at ? String(body.starts_at).trim() : null;
+  const endsInput = body?.ends_at ? String(body.ends_at).trim() : null;
+  const starts = startsInput && !Number.isNaN(Date.parse(startsInput)) ? new Date(startsInput).toISOString().slice(0, 19).replace("T", " ") : null;
+  const ends = endsInput && !Number.isNaN(Date.parse(endsInput)) ? new Date(endsInput).toISOString().slice(0, 19).replace("T", " ") : null;
   if (id !== null && (!Number.isInteger(id) || id < 1)) return error("Invalid placement ID.", 422);
   if (!/^[a-z0-9][a-z0-9_-]{1,39}$/.test(key)) return error("Placement key must be 2–40 lowercase letters, numbers, hyphens or underscores.", 422);
   if (name.length < 2 || name.length > 80 || label.length < 2 || label.length > 30) return error("Enter a valid sponsor name and label.", 422);
@@ -507,6 +558,15 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/health" && request.method === "GET") return json({ status: "ok", service: "moviefinder-api" });
+    const rateBucket = url.pathname === "/api/v1/catalog/search" || url.pathname === "/api/v1/movies/search" ? "catalog"
+      : url.pathname === "/api/v1/download-candidates" ? "downloads"
+      : url.pathname === "/api/v1/analytics/events" ? "analytics"
+      : url.pathname === "/api/v1/sponsors/active" ? "sponsors"
+      : url.pathname === "/api/v1/donations/initialize" ? "donations" : null;
+    if (rateBucket) {
+      const limited = await enforceApiLimit(request, env, rateBucket);
+      if (limited) return limited;
+    }
     if (url.pathname === "/api/v1/catalog/search" && request.method === "GET") return searchOpenCatalog(url).catch(() => error("Search provider is temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/movies/search" && request.method === "GET") return searchMovies(url, env);
     if (url.pathname === "/api/v1/download-candidates" && request.method === "GET") return searchDownloadCandidates(url);
@@ -519,6 +579,11 @@ export default {
       if (!env.ADMIN_API_TOKEN) return error("Admin access is not configured.", 503);
       if (!authorized(request, env)) return error("Invalid admin token.", 401);
       return sponsorPlacements(request, env);
+    }
+    if (url.pathname === "/api/v1/admin/security" && request.method === "GET") {
+      if (!env.ADMIN_API_TOKEN) return error("Admin access is not configured.", 503);
+      if (!authorized(request, env)) return error("Invalid admin token.", 401);
+      return adminSecurity(env);
     }
     if (url.pathname === "/api/v1/admin/analytics" && request.method === "GET") {
       if (!env.ADMIN_API_TOKEN) return error("Admin access is not configured.", 503);
