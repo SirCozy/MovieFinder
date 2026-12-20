@@ -32,7 +32,7 @@ const LICENSE_MARKERS = [
   "creativecommons.org/licenses/by/4.0",
   "creativecommons.org/licenses/by-sa/4.0",
 ];
-const VIDEO_FORMATS = new Set(["mpeg4", "h.264", "h264", "ogg video", "matroska", "quicktime"]);
+const VIDEO_FORMATS = new Set(["mpeg4", "h.264", "h264", "ogg video", "matroska", "quicktime", "webm", "ogg", "theora"]);
 const SECURITY_HEADERS = {
   "Cache-Control": "no-store",
   "X-Content-Type-Options": "nosniff",
@@ -170,7 +170,7 @@ export function safeVideoFiles(files: unknown[]): Array<{name:string;format:stri
     const name = String(file.name || "");
     const format = String(file.format || "").toLowerCase();
     if (!name || name.startsWith("__") || (file.private === "true" || file.private === true) || !VIDEO_FORMATS.has(format)) continue;
-    if (!/\.(mp4|m4v|ogv|mkv|mov)$/i.test(name)) continue;
+    if (!/\.(mp4|m4v|ogv|ogg|webm|mkv|mov)$/i.test(name)) continue;
     const size = Number.parseInt(String(file.size || ""), 10);
     found.push({ name, format, size_bytes: Number.isFinite(size) && size > 0 ? size : null });
   }
@@ -811,24 +811,101 @@ async function searchLibraryOfCongressCandidates(query: string, year: string) {
       source_page: String(doc.id || doc.url || "https://www.loc.gov/film-and-videos/").replace(/^http:\/\//i, "https://"),
     }));
 }
+async function searchWikimediaCommonsCandidates(query: string, year: string, env: Env) {
+  const search = new URL("https://commons.wikimedia.org/w/api.php");
+  search.searchParams.set("action", "query");
+  search.searchParams.set("generator", "search");
+  search.searchParams.set("gsrsearch", `"${query}" filemime:video`);
+  search.searchParams.set("gsrnamespace", "6");
+  search.searchParams.set("gsrlimit", "20");
+  search.searchParams.set("prop", "imageinfo");
+  search.searchParams.set("iiprop", "url|size|mime|extmetadata");
+  search.searchParams.set("format", "json");
+  search.searchParams.set("formatversion", "2");
+  const response = await fetch(search, {
+    headers: { Accept: "application/json", "User-Agent": "MovieFinder/0.1 (free media discovery; contact via project repository)" },
+  });
+  if (!response.ok) throw new Error("Wikimedia Commons returned an error.");
+  const payload = await response.json() as any;
+  const pages = Array.isArray(payload?.query?.pages) ? payload.query.pages : [];
+  const results: any[] = [];
+  for (const page of pages) {
+    const pageTitle = String(page?.title || "");
+    const fileName = pageTitle.replace(/^File:/i, "");
+    const baseName = fileName.replace(/\.[^.]+$/, "");
+    if (!pageTitle || !isExactTitleMatch(query, baseName, year)) continue;
+    const info = Array.isArray(page?.imageinfo) ? page.imageinfo[0] : null;
+    if (!info || !String(info.mime || "").toLowerCase().startsWith("video/")) continue;
+    const format = fileName.split(".").pop()?.toLowerCase() || "";
+    const files = candidateVideoFiles([{
+      name: fileName,
+      format: format === "ogv" ? "ogg video" : format,
+      size: info.size,
+    }]);
+    if (!files.length) continue;
+    const metadata = info.extmetadata || {};
+    const metadataValue = (key: string) => String(metadata?.[key]?.value || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    const licenseName = metadataValue("LicenseShortName");
+    const licenseUrl = metadataValue("LicenseUrl");
+    const usageTerms = metadataValue("UsageTerms");
+    const license = [licenseName, licenseUrl, usageTerms].filter(Boolean).join(" | ") || "License metadata not supplied";
+    const identifier = String(page.pageid || pageTitle);
+    const review = await env.DB.prepare("SELECT evidence_json FROM rights_reviews WHERE source=? AND identifier=? AND review_status='approved' AND availability_status='free_verified'")
+      .bind("wikimedia_commons", identifier).first<{evidence_json:string}>();
+    let approvedNames: string[] = [];
+    if (review?.evidence_json) {
+      try {
+        const evidence = JSON.parse(review.evidence_json);
+        if (evaluateRights(evidence).availability_status === "free_verified" && Array.isArray(evidence.approved_file_names)) {
+          approvedNames = evidence.approved_file_names.filter((name:unknown): name is string => typeof name === "string");
+        }
+      } catch { /* Invalid review evidence never grants download access. */ }
+    }
+    const approved = approvedNames.includes(fileName);
+    const fileUrl = safeHttpsUrl(info.url);
+    results.push({
+      source: "wikimedia_commons",
+      identifier,
+      title: baseName,
+      year: baseName.match(/(?:18|19|20|21)\d{2}/)?.[0] || null,
+      license_metadata: license,
+      license_review_status: approved && fileUrl ? "approved" : "candidate_requires_human_review",
+      availability_status: approved && fileUrl ? "free_verified" : "no_verified_free_source",
+      rights_note: approved && fileUrl
+        ? "This exact Wikimedia Commons file has passed MovieFinder's documented rights review."
+        : "Wikimedia Commons provides a video-file candidate and licence metadata. Verify the original work's rights, licence applicability and attribution for this exact file before enabling downloads.",
+      files: files.map(file => ({ ...file, download_url: approved && fileUrl ? fileUrl : null })),
+      source_page: `https://commons.wikimedia.org/wiki/${encodeURIComponent(pageTitle.replace(/ /g, "_"))}`,
+    });
+  }
+  return results;
+}
+
 async function searchDownloadCandidates(url: URL, env: Env) {
   const query = (url.searchParams.get("query") || "").trim();
   const year = (url.searchParams.get("year") || "").trim();
   if (query.length < 2 || query.length > 120 || (year && !/^(18|19|20|21)\d{2}$/.test(year))) return error("Enter a valid movie title and optional four-digit release year.", 422);
-  const [archive, loc] = await Promise.allSettled([
+  const [archive, loc, commons] = await Promise.allSettled([
     searchInternetArchiveCandidates(query, year, env),
     searchLibraryOfCongressCandidates(query, year),
+    searchWikimediaCommonsCandidates(query, year, env),
   ]);
   const results = [
     ...(archive.status === "fulfilled" ? archive.value : []),
     ...(loc.status === "fulfilled" ? loc.value : []),
+    ...(commons.status === "fulfilled" ? commons.value : []),
   ];
   const providers = [
     ...(archive.status === "fulfilled" ? ["internet_archive"] : []),
     ...(loc.status === "fulfilled" ? ["library_of_congress"] : []),
+    ...(commons.status === "fulfilled" ? ["wikimedia_commons"] : []),
   ];
   if (!providers.length) return error("Download discovery providers are temporarily unavailable. Please try again.", 502);
-  return json({ providers, provider_status: { internet_archive: archive.status === "fulfilled" ? "available" : "unavailable", library_of_congress: loc.status === "fulfilled" ? "available" : "unavailable" }, results, note: "Search matches are candidates, not permission to download. Direct download links appear only after a rights review confirms the file and license." });
+  return json({ providers, provider_status: {
+    internet_archive: archive.status === "fulfilled" ? "available" : "unavailable",
+    library_of_congress: loc.status === "fulfilled" ? "available" : "unavailable",
+    wikimedia_commons: commons.status === "fulfilled" ? "available" : "unavailable",
+  }, results, note: "Search matches are candidates, not permission to download. Direct download links appear only after a rights review confirms the exact file and license." });
 }
 async function analytics(request: Request, env: Env) {
   let payload: any;
