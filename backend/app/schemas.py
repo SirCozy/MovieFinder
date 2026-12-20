@@ -23,7 +23,6 @@ class DownloadCandidateFile(BaseModel):
     name: str
     format: str
     size_bytes: int | None = None
-    download_url: str
 
 
 class DownloadCandidate(BaseModel):
