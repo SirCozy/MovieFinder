@@ -516,7 +516,7 @@ async function searchOpenCatalog(url: URL) {
       if (tvmazeResponse.ok) {
         const tvmazePayload = await tvmazeResponse.json() as any;
         const normalizedTitle = (value: unknown) => String(value || "").normalize("NFKD")
-          .replace(/[\\u0300-\\u036f]/g, "").toLocaleLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+          .replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
         const existing = new Map(finalResults.map((item: any) => [normalizedTitle(item.title), item]));
         const supplemental: any[] = [];
         for (const entry of Array.isArray(tvmazePayload) ? tvmazePayload.slice(0, 15) : []) {
@@ -525,7 +525,7 @@ async function searchOpenCatalog(url: URL) {
           const titleKey = normalizedTitle(show.name);
           const poster = show.image?.original || show.image?.medium || null;
           const overview = typeof show.summary === "string"
-            ? show.summary.replace(/<[^>]*>/g, " ").replace(/\\s+/g, " ").trim()
+            ? show.summary.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim()
             : "";
           const sourceUrl = typeof show.url === "string" ? show.url : `https://www.tvmaze.com/shows/${show.id}`;
           const match = existing.get(titleKey) as any;
