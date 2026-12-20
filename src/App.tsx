@@ -57,6 +57,11 @@ export default function App() {
   const [supportEmail, setSupportEmail] = useState('');
   const [supportBusy, setSupportBusy] = useState(false);
   const [supportStatus, setSupportStatus] = useState('');
+  const [feedbackCategory, setFeedbackCategory] = useState<'bug' | 'idea' | 'general'>('bug');
+  const [feedbackMessage, setFeedbackMessage] = useState('');
+  const [feedbackEmail, setFeedbackEmail] = useState('');
+  const [feedbackBusy, setFeedbackBusy] = useState(false);
+  const [feedbackStatus, setFeedbackStatus] = useState('');
 
   useEffect(() => { trackEvent('page_view'); }, []);
 
@@ -78,6 +83,27 @@ export default function App() {
       .finally(() => setSupportBusy(false));
     window.history.replaceState({}, '', window.location.pathname + window.location.hash);
   }, []);
+
+  const submitFeedback = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (feedbackBusy) return;
+    setFeedbackBusy(true);
+    setFeedbackStatus('');
+    try {
+      const response = await fetch(`${API_BASE}/api/v1/feedback`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ category: feedbackCategory, message: feedbackMessage.trim(), email: feedbackEmail.trim() }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.detail || 'Could not send feedback. Please try again later.');
+      setFeedbackStatus(data.message || 'Thanks. Your feedback has been received.');
+      setFeedbackMessage('');
+      setFeedbackEmail('');
+      trackEvent('feedback_submit');
+    } catch (err) {
+      setFeedbackStatus(err instanceof Error ? err.message : 'Could not send feedback. Please try again later.');
+    } finally { setFeedbackBusy(false); }
+  };
 
   const startDonation = async () => {
     if (supportBusy) return;
@@ -187,7 +213,7 @@ export default function App() {
     {!loading && !searchError && query.trim().length >= 2 && visible.length === 0 && <div className="empty"><Film/><h3>{tab === 'My watchlist' ? 'Nothing saved from this search' : 'No matching titles found'}</h3><p>Try another title or switch between Movies and TV Shows.</p></div>}
     {tab === 'My watchlist' && query.trim().length < 2 && <div className="empty"><Bookmark/><h3>Your watchlist</h3><p>Search for a title and save it here.</p></div>}
     </section>
-    <section className="value"><div><Download/><b>Honest availability</b><p>We only label a download free when permission is verified.</p></div><div><Subtitles/><b>Subtitles are next</b><p>We are preparing subtitle support separately. It is not available in this launch version.</p></div><div><Play/><b>Your library, your way</b><p>Save movies to your watchlist on this device.</p></div></section><section className="feedback-section" id="feedback"><div className="feedback-copy"><small>HELP SHAPE THE BETA</small><h2>Found a bug or have an idea?</h2><p>Tell us what broke, what felt confusing, or what you would like to see next. Bug reports and suggestions go to the public MovieFinder GitHub issue tracker.</p><span>GitHub account required. Please do not include passwords, private information, or payment details.</span></div><div className="feedback-actions"><a href="https://github.com/SirCozy/MovieFinder/issues/new?title=Bug%20report" target="_blank" rel="noreferrer">Report a bug ↗</a><a href="https://github.com/SirCozy/MovieFinder/issues/new?title=Feature%20suggestion" target="_blank" rel="noreferrer">Suggest an improvement ↗</a></div></section></main>
+    <section className="value"><div><Download/><b>Honest availability</b><p>We only label a download free when permission is verified.</p></div><div><Subtitles/><b>Subtitles are next</b><p>We are preparing subtitle support separately. It is not available in this launch version.</p></div><div><Play/><b>Your library, your way</b><p>Save movies to your watchlist on this device.</p></div></section><section className="feedback-section" id="feedback"><div className="feedback-copy"><small>HELP SHAPE THE BETA</small><h2>Found a bug or have an idea?</h2><p>Send feedback directly from MovieFinder. Reports are private and visible only to the MovieFinder team.</p><span>Do not include passwords, payment details, or other sensitive personal information. Email is optional and only used if we need to follow up.</span></div><form className="feedback-form" onSubmit={submitFeedback}><label>What is this about?<select value={feedbackCategory} onChange={e=>setFeedbackCategory(e.target.value as 'bug'|'idea'|'general')}><option value="bug">Report a bug</option><option value="idea">Suggest an improvement</option><option value="general">General feedback</option></select></label><label>Your message<textarea required minLength={10} maxLength={3000} rows={4} value={feedbackMessage} onChange={e=>setFeedbackMessage(e.target.value)} placeholder="Tell us what happened or what you would like to see..."/></label><label>Email (optional)<input type="email" maxLength={254} value={feedbackEmail} onChange={e=>setFeedbackEmail(e.target.value)} placeholder="Only if you want us to follow up"/></label><button type="submit" disabled={feedbackBusy || feedbackMessage.trim().length<10}>{feedbackBusy?'Sending…':'Send feedback'}</button>{feedbackStatus && <p className="feedback-status" role="status">{feedbackStatus}</p>}</form></section></main>
     <footer><span className="brand"><span className="mark"><Clapperboard size={16}/></span>movie<span>finder</span></span><span>Public beta · Ad-free movie discovery · Legal-source checks</span><details className="tmdb-credit"><summary>Credits</summary><div className="tmdb-credit-content"><a href="https://www.themoviedb.org" target="_blank" rel="noreferrer"><img src="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg" alt="The Movie Database (TMDB)"/></a><p>This product uses the TMDB API but is not endorsed or certified by TMDB.</p></div></details><button className="footer-support" onClick={() => setSupportOpen(true)}>Support (optional)</button></footer>
     {supportOpen && <div className="overlay" onClick={() => {if (!supportBusy) setSupportOpen(false);}}><section className="support-modal" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSupportOpen(false)} disabled={supportBusy}><X/></button><Heart size={25}/><small>VOLUNTARY CONTRIBUTION</small><h2>Support MovieFinder</h2><p>Your contribution helps pay for hosting, maintenance, and new features. It is completely optional. No subscription and no special treatment for contributors.</p><div className="support-amounts">{[500,1000,2000,5000].map(amount => <button key={amount} className={supportAmount === amount ? 'selected' : ''} onClick={() => setSupportAmount(amount)} disabled={supportBusy}>₦{amount.toLocaleString('en-NG')}</button>)}</div><label className="support-email-label" htmlFor="support-email">Email for your Paystack receipt</label><input id="support-email" className="support-email" type="email" autoComplete="email" value={supportEmail} onChange={e => setSupportEmail(e.target.value)} placeholder="you@example.com" disabled={supportBusy}/>{supportStatus && <p className="support-status" role="status">{supportStatus}</p>}<button className="support-checkout" onClick={startDonation} disabled={supportBusy || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(supportEmail.trim())}>{supportBusy ? 'Please wait...' : `Continue securely · ₦${supportAmount.toLocaleString('en-NG')}`}</button><p className="support-note">Payments are processed securely by Paystack. MovieFinder does not store card details.</p></section></div>}
     {selected && <div className="overlay" onClick={() => setSelected(null)}><section className="modal" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSelected(null)}><X/></button><ArtworkImage src={selected.poster} alt={selected.title + ' artwork'} className="modal-poster" fallbackText={selected.title}/><div className="modal-content"><small>{selected.year || 'Release year unavailable'} · {selected.genre}</small><h2>{selected.title}</h2><p>{selected.summary}</p>{(selected.rating || selected.runtime || selected.director || selected.cast.length > 0) && <div className="movie-details-meta">{selected.rating && <span>IMDb {selected.rating}</span>}{selected.runtime && <span>{selected.runtime}</span>}{selected.director && <span>Directed by {selected.director}</span>}{selected.cast.length > 0 && <span>Cast: {selected.cast.join(", ")}</span>}</div>}<div className="status"><b>Download availability not checked</b><p>We have not searched the available free-source catalogues for this title yet. A catalogue match does not automatically mean a downloadable file is authorized.</p><button onClick={() => {trackEvent('download_source_check'); void checkAuthorizedSources(selected);}}><Search size={16}/> Find Free Downloads</button></div><div className="subtitles"><b><Languages size={16}/> Subtitles</b><p>Subtitle search is paused while we prepare provider access. We will enable it in a later update.</p></div>{selected.artworkSource && <a className="source-link" href={selected.artworkSource} target="_blank" rel="noreferrer">View artwork source and attribution ↗</a>}{selected.sourceUrl && <a className="source-link" href={selected.sourceUrl} target="_blank" rel="noreferrer">View metadata source ↗</a>}<button className="save-wide" onClick={() => toggle(selected)}><Bookmark size={16}/> {saved.some(item => item.id === selected.id) ? 'Saved to watchlist' : 'Add to watchlist'}</button></div></section></div>}
