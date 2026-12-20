@@ -17,6 +17,7 @@ type Movie = {
   runtime: string | null;
   director: string | null;
   cast: string[];
+  mediaType?: 'movie' | 'tv';
 };
 
 type SearchResponse = { results: Array<{
@@ -38,8 +39,13 @@ function ArtworkImage({ src, alt, className = "", fallbackText = "Artwork unavai
 
 
 export default function App() {
-  const [query, setQuery] = useState('');
-  const [mediaType, setMediaType] = useState<'movie' | 'tv'>('movie');
+  const initialParams = new URLSearchParams(window.location.search);
+  const [query, setQuery] = useState(initialParams.get('q') || '');
+  const [page, setPage] = useState(Math.max(1, Math.min(500, Number(initialParams.get('page') || 1) || 1)));
+  const [totalPages, setTotalPages] = useState(1);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [shareStatus, setShareStatus] = useState('');
+  const [mediaType, setMediaType] = useState<'movie' | 'tv'>(initialParams.get('type') === 'tv' ? 'tv' : 'movie');
   const [tab, setTab] = useState('Discover');
   const [results, setResults] = useState<Movie[]>([]);
   const [selected, setSelected] = useState<Movie | null>(null);
@@ -62,6 +68,49 @@ export default function App() {
   const [feedbackStatus, setFeedbackStatus] = useState('');
 
   useEffect(() => { trackEvent('page_view'); }, []);
+
+  const makeMoviePath = (movie: Movie) => `/movie/${encodeURIComponent(movie.id)}-${(movie.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'title')}`;
+  const openMovie = (movie: Movie) => { setSelected(movie); setSourceCheck(null); setShareStatus(''); window.history.pushState({ movie: movie.id }, '', makeMoviePath(movie)); trackEvent('movie_open'); };
+  const closeMovie = () => { setSelected(null); setShareStatus(''); if (window.location.pathname.startsWith('/movie/')) window.history.pushState({}, '', `/${window.location.search}`); };
+  const shareMovie = async (movie: Movie) => {
+    const url = window.location.origin + makeMoviePath(movie);
+    try {
+      if (navigator.share) await navigator.share({ title: movie.title, text: `${movie.title}${movie.year ? ` (${movie.year})` : ''} on MovieFinder`, url });
+      else { await navigator.clipboard.writeText(url); setShareStatus('Link copied.'); }
+    } catch (err) { if (err instanceof Error && err.name !== 'AbortError') setShareStatus('Could not share automatically. Copy the page URL from your browser.'); }
+  };
+
+  useEffect(() => {
+    const loadRoute = async () => {
+      const match = window.location.pathname.match(/^\\/movie\\/([^/]+)/);
+      if (!match) { setSelected(null); return; }
+      const routeId = decodeURIComponent(match[1]).match(/^(tmdb-(movie|tv)-[0-9]+|[0-9]+)(?:-|$)/);
+      if (!routeId) { setSelected(null); return; }
+      const id = routeId[1]; const type = routeId[2] === 'tv' ? 'tv' : 'movie';
+      setDetailLoading(true);
+      try {
+        const params = new URLSearchParams({ id, type });
+        const response = await fetch(`${API_BASE}/api/v1/catalog/title?${params}`);
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || 'Could not load this title.');
+        setSelected({ id: data.id, title: data.title, year: data.release_date ? Number(String(data.release_date).slice(0,4)) || null : null, genre: data.genre || (type === 'movie' ? 'Movie' : 'TV show'), rating: data.imdb_rating || null, poster: data.poster_url || null, artworkSource: data.artwork_source || null, summary: data.overview || 'No description is available yet.', sourceUrl: data.source_url || null, status: 'unknown', subtitles: [], runtime: data.runtime || null, director: data.director || null, cast: Array.isArray(data.cast) ? data.cast : [], mediaType: type });
+      } catch { setSearchError('This movie link could not be loaded. Please return to Discover and try again.'); }
+      finally { setDetailLoading(false); }
+    };
+    void loadRoute();
+    const onPopState = () => { void loadRoute(); };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (query.trim()) params.set('q', query.trim()); else params.delete('q');
+    if (page > 1) params.set('page', String(page)); else params.delete('page');
+    if (mediaType !== 'movie') params.set('type', mediaType); else params.delete('type');
+    const suffix = params.toString();
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${suffix ? `?${suffix}` : ''}`);
+  }, [query, page, mediaType]);
 
 
 
@@ -111,7 +160,7 @@ export default function App() {
       setLoading(true);
       setSearchError('');
       try {
-        const params = new URLSearchParams({ query: term, type: mediaType });
+        const params = new URLSearchParams({ query: term, type: mediaType, page: String(page) });
         const response = await fetch(`${API_BASE}/api/v1/catalog/search?${params.toString()}`, { signal: controller.signal });
         if (!response.ok) {
           const body = await response.json().catch(() => ({}));
@@ -133,8 +182,10 @@ export default function App() {
           runtime: item.runtime || null,
           director: item.director || null,
           cast: Array.isArray(item.cast) ? item.cast : [],
+          mediaType: item.media_type || mediaType,
         }));
         setResults(mapped);
+        setTotalPages(Math.max(1, Number(data.total_pages || 1)));
         trackEvent('movie_search');
       } catch (err) {
         if (err instanceof Error && err.name !== 'AbortError') {
@@ -146,10 +197,9 @@ export default function App() {
       }
     }, 400);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [query, mediaType]);
+  }, [query, mediaType, page]);
 
   const checkAuthorizedSources = async (movie: Movie) => {
-    setSelected(null);
     setSourceCheck({ title: movie.title, results: [] });
     setSourceLoading(true);
     setSourceError('');
@@ -184,19 +234,20 @@ export default function App() {
   return <div className="app">
     <header><a className="brand" href="#top"><span className="mark"><Clapperboard size={20}/></span>movie<span>finder</span></a><nav>{tabs.map(t => <button className={tab === t ? 'active' : ''} key={t} onClick={() => setTab(t)}>{t}</button>)}</nav><button className="menu" onClick={() => setMenu(!menu)}><Menu/></button><button className="watch" onClick={() => setTab('My watchlist')}><Bookmark size={17}/> {saved.length}</button></header>
     {menu && <div className="mobile-nav">{tabs.map(t => <button key={t} onClick={() => {setTab(t);setMenu(false);}}>{t}</button>)}</div>}
-    <main id="top"><section className="hero"><div className="hero-copy"><small>PUBLIC BETA · AD-FREE MOVIE DISCOVERY</small><h1>Find the film.<br/><em>Keep the feeling.</em></h1><p>Discover movies and TV shows, and check free-source catalogues like the Internet Archive. Every download needs its own rights verification; direct downloads are not available yet.</p><div className="search"><Search/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search movies and TV shows..." list="movie-title-suggestions" aria-label="Search movies and TV shows"/><datalist id="movie-title-suggestions">{results.slice(0, 8).map(item => <option key={item.id} value={item.title}/>)}</datalist></div><div className="media-switch" role="group" aria-label="Search category"><button className={mediaType === 'movie' ? 'selected' : ''} onClick={() => setMediaType('movie')}>Movies</button><button className={mediaType === 'tv' ? 'selected' : ''} onClick={() => setMediaType('tv')}>TV Shows</button></div><div className="quick-searches"><span>Try a title</span>{(mediaType === 'movie' ? ['Inception', 'The Matrix', 'The Dark Knight'] : ['Breaking Bad', 'The Office', 'Planet Earth']).map(title => <button key={title} onClick={() => {setTab('Discover');setQuery(title);}}>{title}</button>)}</div><div className="features"><span><Check size={14}/> Careful source checks</span><span><Bookmark size={14}/> Your watchlist, on this device</span><span><Film size={14}/> Saved watchlist</span></div></div></section>
+    <main id="top"><section className="hero"><div className="hero-copy"><small>PUBLIC BETA · AD-FREE MOVIE DISCOVERY</small><h1>Find the film.<br/><em>Keep the feeling.</em></h1><p>Discover movies and TV shows, and check free-source catalogues like the Internet Archive. Every download needs its own rights verification; direct downloads are not available yet.</p><div className="search"><Search/><input value={query} onChange={e => {setQuery(e.target.value);setPage(1);}} placeholder="Search movies and TV shows..." list="movie-title-suggestions" aria-label="Search movies and TV shows"/><datalist id="movie-title-suggestions">{results.slice(0, 8).map(item => <option key={item.id} value={item.title}/>)}</datalist></div><div className="media-switch" role="group" aria-label="Search category"><button className={mediaType === 'movie' ? 'selected' : ''} onClick={() => setMediaType('movie')}>Movies</button><button className={mediaType === 'tv' ? 'selected' : ''} onClick={() => setMediaType('tv')}>TV Shows</button></div><div className="quick-searches"><span>Try a title</span>{(mediaType === 'movie' ? ['Inception', 'The Matrix', 'The Dark Knight'] : ['Breaking Bad', 'The Office', 'Planet Earth']).map(title => <button key={title} onClick={() => {setTab('Discover');setQuery(title);}}>{title}</button>)}</div><div className="features"><span><Check size={14}/> Careful source checks</span><span><Bookmark size={14}/> Your watchlist, on this device</span><span><Film size={14}/> Saved watchlist</span></div></div></section>
     <section className="collection"><div className="heading"><div><small>OPEN METADATA SEARCH</small><h2>{tab === 'My watchlist' ? 'Your watchlist' : query.trim().length >= 2 ? 'Search results' : 'Find something good'}</h2><p>{query.trim().length >= 2 ? `Found ${results.length} matching ${mediaType === 'movie' ? 'movies' : 'TV shows'} for "${query.trim()}"` : 'Search a title to discover movies and television.'}</p></div></div>
     {loading && <div className="search-state"><span className="loader"/> Searching the catalogue...</div>}
     {searchError && <div className="search-message error">{searchError}</div>}
-    <div className="grid">{visible.map(m => <article className="movie" key={m.id} onClick={() => {setSelected(m); trackEvent('movie_open');}}><div className="poster"><ArtworkImage src={m.poster} alt={m.title + ' artwork'} fallbackText={m.title} priority={results.indexOf(m) < 4}/><button className="save" aria-label="Save to watchlist" onClick={e => {e.stopPropagation();toggle(m);}}><Bookmark size={17} fill={saved.some(item => item.id === m.id) ? 'currentColor' : 'none'}/></button></div><h3>{m.title}</h3><p>{m.year || 'Year unavailable'} · {m.genre}</p><div className="meta"><span><Languages size={13}/> Subtitles coming later</span><b>{m.rating ? `IMDb ${m.rating}` : "Metadata"}</b></div></article>)}</div>
+    <div className="grid">{visible.map(m => <article className="movie" key={m.id} onClick={() => openMovie(m)}><div className="poster"><ArtworkImage src={m.poster} alt={m.title + ' artwork'} fallbackText={m.title} priority={results.indexOf(m) < 4}/><button className="save" aria-label="Save to watchlist" onClick={e => {e.stopPropagation();toggle(m);}}><Bookmark size={17} fill={saved.some(item => item.id === m.id) ? 'currentColor' : 'none'}/></button></div><h3>{m.title}</h3><p>{m.year || 'Year unavailable'} · {m.genre}</p><div className="meta"><span><Languages size={13}/> Subtitles coming later</span><b>{m.rating ? `IMDb ${m.rating}` : "Metadata"}</b></div></article>)}</div>
     {!loading && !searchError && query.trim().length < 2 && tab !== 'My watchlist' && <div className="empty"><Search/><h3>Search movies or TV shows</h3><p>Enter at least two characters to search the open catalogue.</p></div>}
+    {!loading && !searchError && tab === 'Discover' && query.trim().length >= 2 && totalPages > 1 && <div className="pagination"><button disabled={page <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}>Previous</button><span>Page {page} of {totalPages}</span><button disabled={page >= totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}>Next</button></div>}
     {!loading && !searchError && query.trim().length >= 2 && visible.length === 0 && <div className="empty"><Film/><h3>{tab === 'My watchlist' ? 'Nothing saved from this search' : 'No matching titles found'}</h3><p>Try another title or switch between Movies and TV Shows.</p></div>}
     {tab === 'My watchlist' && query.trim().length < 2 && <div className="empty"><Bookmark/><h3>Your watchlist</h3><p>Search for a title and save it here.</p></div>}
     </section>
     <section className="value"><div><Download/><b>Honest availability</b><p>We only label a download free when permission is verified.</p></div><div><Subtitles/><b>Subtitles are next</b><p>We are preparing subtitle support separately. It is not available in this launch version.</p></div><div><Play/><b>Your library, your way</b><p>Save movies to your watchlist on this device.</p></div></section><section className="feedback-section" id="feedback"><div className="feedback-copy"><small>HELP SHAPE THE BETA</small><h2>Found a bug or have an idea?</h2><p>Send feedback directly from MovieFinder. Reports are private and visible only to the MovieFinder team.</p><span>Do not include passwords, payment details, or other sensitive personal information. Email is optional and only used if we need to follow up.</span></div><form className="feedback-form" onSubmit={submitFeedback}><label>What is this about?<select value={feedbackCategory} onChange={e=>setFeedbackCategory(e.target.value as 'bug'|'idea'|'general')}><option value="bug">Report a bug</option><option value="idea">Suggest an improvement</option><option value="general">General feedback</option></select></label><label>Your message<textarea required minLength={10} maxLength={3000} rows={4} value={feedbackMessage} onChange={e=>setFeedbackMessage(e.target.value)} placeholder="Tell us what happened or what you would like to see..."/></label><label>Email (optional)<input type="email" maxLength={254} value={feedbackEmail} onChange={e=>setFeedbackEmail(e.target.value)} placeholder="Only if you want us to follow up"/></label><button type="submit" disabled={feedbackBusy || feedbackMessage.trim().length<10}>{feedbackBusy?'Sending…':'Send feedback'}</button>{feedbackStatus && <p className="feedback-status" role="status">{feedbackStatus}</p>}</form></section></main>
     <footer><span className="brand"><span className="mark"><Clapperboard size={16}/></span>movie<span>finder</span></span><span>Public beta · Ad-free movie discovery · Legal-source checks</span><details className="download-help footer-download-help"><summary>How downloads work</summary><div className="download-help-content"><h3>Downloading from Internet Archive</h3>{downloadGuide}<p className="download-rights-note">Not every catalogue listing contains a downloadable video, and not every file is authorized for download. MovieFinder only provides direct download links after a file-specific rights review.</p></div></details><details className="tmdb-credit"><summary>Credits</summary><div className="tmdb-credit-content"><a href="https://www.themoviedb.org" target="_blank" rel="noreferrer"><img src="https://www.themoviedb.org/assets/2/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg" alt="The Movie Database (TMDB)"/></a><p>This product uses the TMDB API but is not endorsed or certified by TMDB.</p></div></details><button className="footer-support" onClick={() => setSupportOpen(true)}>Support (optional)</button></footer>
     {supportOpen && <div className="overlay" onClick={() => setSupportOpen(false)}><section className="support-modal" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSupportOpen(false)}><X/></button><Heart size={25}/><small>VOLUNTARY CONTRIBUTION</small><h2>Support MovieFinder</h2><p>Your contribution helps pay for hosting, maintenance, and new features. It is completely optional. No subscription and no special treatment for contributors.</p><div className="bank-transfer-details"><span>Bank</span><b>OPay</b><span>Account name</span><b>Emmanuel Daniel Itunuoluwa</b><span>Account number</span><strong>8080995711</strong></div><button className="support-checkout" onClick={copyDonationAccount}>{supportCopied ? <><Check size={16}/> Copied</> : 'Copy account number'}</button>{supportStatus && <p className="support-status" role="status">{supportStatus}</p>}<p className="support-note">Transfer any amount you wish using your banking app. Contributions are voluntary. MovieFinder does not receive automatic transfer confirmation, so please do not expect an instant receipt.</p></section></div>}
-    {selected && <div className="overlay" onClick={() => setSelected(null)}><section className="modal" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSelected(null)}><X/></button><ArtworkImage src={selected.poster} alt={selected.title + ' artwork'} className="modal-poster" fallbackText={selected.title}/><div className="modal-content"><small>{selected.year || 'Release year unavailable'} · {selected.genre}</small><h2>{selected.title}</h2><p>{selected.summary}</p>{(selected.rating || selected.runtime || selected.director || selected.cast.length > 0) && <div className="movie-details-meta">{selected.rating && <span>IMDb {selected.rating}</span>}{selected.runtime && <span>{selected.runtime}</span>}{selected.director && <span>Directed by {selected.director}</span>}{selected.cast.length > 0 && <span>Cast: {selected.cast.join(", ")}</span>}</div>}<div className="status"><b>Download availability not checked</b><p>We have not searched the available free-source catalogues for this title yet. A catalogue match does not automatically mean a downloadable file is authorized.</p><button onClick={() => {trackEvent('download_source_check'); void checkAuthorizedSources(selected);}}><Search size={16}/> Find Free Downloads</button></div><div className="subtitles"><b><Languages size={16}/> Subtitles</b><p>Subtitle search is paused while we prepare provider access. We will enable it in a later update.</p></div>{selected.artworkSource && <a className="source-link" href={selected.artworkSource} target="_blank" rel="noreferrer">View artwork source and attribution ↗</a>}{selected.sourceUrl && <a className="source-link" href={selected.sourceUrl} target="_blank" rel="noreferrer">View metadata source ↗</a>}<button className="save-wide" onClick={() => toggle(selected)}><Bookmark size={16}/> {saved.some(item => item.id === selected.id) ? 'Saved to watchlist' : 'Add to watchlist'}</button></div></section></div>}
+    {(detailLoading || selected) && window.location.pathname.startsWith('/movie/') && <div className="overlay detail-overlay"><section className="modal detail-modal" onClick={e => e.stopPropagation()}><button className="close" onClick={closeMovie}><X/></button>{detailLoading && !selected ? <div className="detail-loading">Loading movie details…</div> : selected && <><div className="detail-actions"><button onClick={() => void shareMovie(selected)}>Share movie</button><button onClick={async () => {try {await navigator.clipboard.writeText(window.location.href);setShareStatus('Link copied.');} catch {setShareStatus('Copy is unavailable in this browser.');}}}>Copy link</button></div><ArtworkImage src={selected.poster} alt={selected.title + ' artwork'} className="modal-poster" fallbackText={selected.title}/><div className="modal-content"><small>{selected.year || 'Release year unavailable'} · {selected.genre}</small><h2>{selected.title}</h2><p>{selected.summary}</p>{(selected.rating || selected.runtime || selected.director || selected.cast.length > 0) && <div className="movie-details-meta">{selected.rating && <span>IMDb {selected.rating}</span>}{selected.runtime && <span>{selected.runtime}</span>}{selected.director && <span>Directed by {selected.director}</span>}{selected.cast.length > 0 && <span>Cast: {selected.cast.join(", ")}</span>}</div>}<div className="status"><b>Download availability not checked</b><p>We have not searched the available free-source catalogues for this title yet. A catalogue match does not automatically mean a downloadable file is authorized.</p><button onClick={() => {trackEvent('download_source_check'); void checkAuthorizedSources(selected);}}><Search size={16}/> Find Free Downloads</button></div><div className="subtitles"><b><Languages size={16}/> Subtitles</b><p>Subtitle search is paused while we prepare provider access. We will enable it in a later update.</p></div>{selected.artworkSource && <a className="source-link" href={selected.artworkSource} target="_blank" rel="noreferrer">View artwork source and attribution ↗</a>}{selected.sourceUrl && <a className="source-link" href={selected.sourceUrl} target="_blank" rel="noreferrer">View metadata source ↗</a>}<button className="save-wide" onClick={() => toggle(selected)}><Bookmark size={16}/> {saved.some(item => item.id === selected.id) ? 'Saved to watchlist' : 'Add to watchlist'}</button>{shareStatus && <p className="share-status" role="status">{shareStatus}</p>}</div></>}</section></div>}
     {sourceCheck && <div className="overlay" onClick={() => {if (!sourceLoading) {setSourceCheck(null);setSourceError('');}}}><section className="modal" onClick={e => e.stopPropagation()}><button className="close" onClick={() => {if (!sourceLoading) {setSourceCheck(null);setSourceError('');}}} disabled={sourceLoading}><X/></button><div className="modal-content"><small>FREE DOWNLOAD SOURCE CHECK</small><h2>{sourceCheck.title}</h2><p>MovieFinder checks Internet Archive, the Library of Congress, and Wikimedia Commons. A catalogue match is not automatically an authorized download. Direct downloads appear only after a file-specific rights review.</p>{sourceCheck.provider_status && <p><b>Sources checked:</b> {sourceCheck.provider_status.internet_archive === "available" ? "Internet Archive" : "Internet Archive unavailable"} · {sourceCheck.provider_status.library_of_congress === "available" ? "Library of Congress" : "Library of Congress unavailable"}{sourceCheck.provider_errors?.library_of_congress ? ` (${sourceCheck.provider_errors.library_of_congress})` : ""}</p>}{sourceLoading && <div className="search-state"><span className="loader"/> Checking possible sources...</div>}{sourceError && <div className="search-message error">{sourceError}</div>}{!sourceLoading && !sourceError && sourceCheck.results.length === 0 && <div className="empty"><Search/><h3>No matching candidate found</h3><p>We could not find a matching listing in the sources checked. This does not mean the title is premium or unavailable elsewhere.</p></div>}{!sourceLoading && sourceCheck.results.map((item, index) => <div className="status source-result" key={item.source_page + index}>
   <b>{item.title}{item.year ? ` (${item.year})` : ''}</b>
   <p><b>Source:</b> {item.source === 'library_of_congress' ? 'Library of Congress' : item.source === 'wikimedia_commons' ? 'Wikimedia Commons' : 'Internet Archive'}</p>
