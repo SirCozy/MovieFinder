@@ -189,7 +189,7 @@ async function adminAllowed(request: Request, env: Env): Promise<boolean> {
 function validAdminOrigin(request: Request, env: Env): boolean {
   const origin = request.headers.get("Origin");
   if (!origin) return false;
-  try { return new URL(origin).origin === new URL(env.APP_BASE_URL || request.url).origin; }
+  try { return new URL(origin).origin === new URL(request.url).origin; }
   catch { return false; }
 }
 async function adminAuthStatus(request: Request, env: Env): Promise<Response> {
@@ -201,6 +201,7 @@ async function startGitHubLogin(request: Request, env: Env): Promise<Response> {
   if (!oauthEnabled(env)) return error("GitHub administrator login is not configured yet.", 503);
   const state = randomToken();
   await env.DB.prepare("DELETE FROM admin_oauth_states WHERE expires_at <= unixepoch()").run();
+  await env.DB.prepare("DELETE FROM admin_sessions WHERE expires_at <= unixepoch()").run();
   await env.DB.prepare("INSERT INTO admin_oauth_states (state_hash, expires_at) VALUES (?, unixepoch() + 600)")
     .bind(await sha256(state)).run();
   const callback = `${new URL(request.url).origin}/api/v1/admin/auth/callback`;
@@ -250,7 +251,7 @@ async function finishGitHubLogin(request: Request, env: Env): Promise<Response> 
   const session = randomToken();
   await env.DB.prepare("INSERT INTO admin_sessions (token_hash, github_login, expires_at) VALUES (?, ?, unixepoch() + 28800)")
     .bind(await sha256(session), login).run();
-  const destination = `${(env.APP_BASE_URL || url.origin).replace(/\/$/, "")}/admin`;
+  const destination = `${url.origin}/admin`;
   const headers = new Headers(SECURITY_HEADERS);
   headers.set("Location", destination);
   headers.append("Set-Cookie", clearState);
