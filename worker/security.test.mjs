@@ -343,9 +343,9 @@ test("video file filtering accepts Wikimedia Commons WebM and Ogg video files", 
 });
 
 
-test("Library of Congress film API returns candidates and reports a healthy provider", async () => {
+test("Library of Congress film API returns candidates and sends identifiable JSON request headers", async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (input) => {
+  globalThis.fetch = async (input, init = {}) => {
     const url = new URL(String(input));
     if (url.hostname === "archive.org") return new Response(JSON.stringify({ response: { docs: [] } }), { status: 200 });
     if (url.hostname === "commons.wikimedia.org") return new Response(JSON.stringify({ query: { pages: [] } }), { status: 200 });
@@ -353,10 +353,10 @@ test("Library of Congress film API returns candidates and reports a healthy prov
       assert.equal(url.pathname, "/film-and-videos/");
       assert.equal(url.searchParams.get("fo"), "json");
       assert.equal(url.searchParams.get("at"), "results");
-      const headers = new Headers(arguments[1]?.headers);
+      const headers = new Headers(init.headers);
       assert.match(headers.get("User-Agent") || "", /^MovieFinder\\/1\\.0/);
       assert.equal(headers.get("Accept"), "application/json");
-      return new Response(JSON.stringify({
+      return new Response(JSON.stringify({ results: [{
         id: "https://www.loc.gov/item/2017600001/",
         title: "The Test Film",
         date: "1940",
