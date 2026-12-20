@@ -82,7 +82,7 @@ export default function App() {
 
   useEffect(() => {
     const loadRoute = async () => {
-      const match = window.location.pathname.match(/^\\/movie\\/([^/]+)/);
+      const match = window.location.pathname.match(/^\/movie\/([^/]+)/);
       if (!match) { setSelected(null); return; }
       const routeId = decodeURIComponent(match[1]).match(/^(tmdb-(movie|tv)-[0-9]+|[0-9]+)(?:-|$)/);
       if (!routeId) { setSelected(null); return; }
