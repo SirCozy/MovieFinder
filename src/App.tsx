@@ -17,7 +17,7 @@ type Movie = {
 
 type SearchResponse = { results: Array<{
   id: string; title: string; overview?: string; release_date?: string | null;
-  poster_url?: string | null; source_url?: string | null;
+  genre?: string; poster_url?: string | null; source_url?: string | null;
 }> };
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
@@ -59,7 +59,7 @@ export default function App() {
           id: item.id,
           title: item.title || 'Untitled',
           year: item.release_date ? Number(item.release_date.slice(0, 4)) || null : null,
-          genre: mediaType === 'movie' ? 'Movie' : 'TV',
+          genre: item.genre || (mediaType === 'movie' ? 'Movie' : 'TV show'),
           rating: null,
           poster: item.poster_url || null,
           summary: item.overview || 'No description is available yet.',
@@ -92,8 +92,8 @@ export default function App() {
   return <div className="app">
     <header><a className="brand" href="#top"><span className="mark"><Clapperboard size={20}/></span>movie<span>finder</span></a><nav>{tabs.map(t => <button className={tab === t ? 'active' : ''} key={t} onClick={() => setTab(t)}>{t}</button>)}</nav><button className="menu" onClick={() => setMenu(!menu)}><Menu/></button><button className="watch" onClick={() => setTab('My watchlist')}><Bookmark size={17}/> {saved.length}</button></header>
     {menu && <div className="mobile-nav">{tabs.map(t => <button key={t} onClick={() => {setTab(t);setMenu(false);}}>{t}</button>)}</div>}
-    <main id="top"><section className="hero"><div className="hero-copy"><small>YOUR NEXT MOVIE NIGHT STARTS HERE</small><h1>Find the film.<br/><em>Keep the feeling.</em></h1><p>Discover movies and TV shows, check where they're available, and find subtitles that fit. All in one place.</p><div className="search"><Search/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search movies and TV shows..."/></div><div className="media-switch" role="group" aria-label="Search category"><button className={mediaType === 'movie' ? 'selected' : ''} onClick={() => setMediaType('movie')}>Movies</button><button className={mediaType === 'tv' ? 'selected' : ''} onClick={() => setMediaType('tv')}>TV Shows</button></div><div className="features"><span><Check size={14}/> Verified free sources</span><span><Subtitles size={14}/> Subtitle discovery</span><span><Film size={14}/> Personal library</span></div></div></section>
-    <section className="collection"><div className="heading"><div><small>OPEN METADATA SEARCH</small><h2>{tab === 'My watchlist' ? 'Your watchlist' : query.trim().length >= 2 ? 'Search results' : 'Find something good'}</h2><p>{query.trim().length >= 2 ? `Results for "${query.trim()}" · ${mediaType === 'movie' ? 'Movies' : 'TV shows'}` : 'Search a title to discover movies and television.'}</p></div></div>
+    <main id="top"><section className="hero"><div className="hero-copy"><small>YOUR NEXT MOVIE NIGHT STARTS HERE</small><h1>Find the film.<br/><em>Keep the feeling.</em></h1><p>Discover movies and TV shows, check where they're available, and find subtitles that fit. All in one place.</p><div className="search"><Search/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search movies and TV shows..." list="movie-title-suggestions" aria-label="Search movies and TV shows"/><datalist id="movie-title-suggestions">{results.slice(0, 8).map(item => <option key={item.id} value={item.title}/>)}</datalist></div><div className="media-switch" role="group" aria-label="Search category"><button className={mediaType === 'movie' ? 'selected' : ''} onClick={() => setMediaType('movie')}>Movies</button><button className={mediaType === 'tv' ? 'selected' : ''} onClick={() => setMediaType('tv')}>TV Shows</button></div><div className="quick-searches"><span>Try a title</span>{(mediaType === 'movie' ? ['Inception', 'The Matrix', 'The Dark Knight'] : ['Breaking Bad', 'The Office', 'Planet Earth']).map(title => <button key={title} onClick={() => {setTab('Discover');setQuery(title);}}>{title}</button>)}</div><div className="features"><span><Check size={14}/> Verified free sources</span><span><Subtitles size={14}/> Subtitle discovery</span><span><Film size={14}/> Personal library</span></div></div></section>
+    <section className="collection"><div className="heading"><div><small>OPEN METADATA SEARCH</small><h2>{tab === 'My watchlist' ? 'Your watchlist' : query.trim().length >= 2 ? 'Search results' : 'Find something good'}</h2><p>{query.trim().length >= 2 ? `Found ${results.length} matching ${mediaType === 'movie' ? 'movies' : 'TV shows'} for "${query.trim()}"` : 'Search a title to discover movies and television.'}</p></div></div>
     {loading && <div className="search-state"><span className="loader"/> Searching the catalogue...</div>}
     {searchError && <div className="search-message error">{searchError}</div>}
     <div className="grid">{visible.map(m => <article className="movie" key={m.id} onClick={() => {setSelected(m); trackEvent('movie_open');}}><div className="poster">{m.poster ? <img src={m.poster} alt={m.title + ' artwork'} loading="lazy"/> : <div className="poster-fallback"><Film size={34}/><span>{m.title}</span></div>}<button className="save" aria-label="Save to watchlist" onClick={e => {e.stopPropagation();toggle(m.id);}}><Bookmark size={17} fill={saved.includes(m.id) ? 'currentColor' : 'none'}/></button></div><h3>{m.title}</h3><p>{m.year || 'Year unavailable'} · {m.genre}</p><div className="meta"><span><Languages size={13}/> Subtitles not checked</span><b>Metadata</b></div></article>)}</div>
