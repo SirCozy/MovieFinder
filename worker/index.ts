@@ -775,9 +775,10 @@ function candidateVideoFiles(files: unknown[]): Array<{name:string;format:string
 async function searchInternetArchiveCandidates(query: string, year: string, env: Env) {
   const search = new URL("https://archive.org/advancedsearch.php");
   const safeQuery = query.replace(/["\\\\]/g, " ").replace(/[():]/g, " ").trim();
-  search.searchParams.set("q", `mediatype:movies AND title:("${safeQuery}")`);
+  const titleTerms = safeQuery.split(/\\s+/).filter(Boolean).slice(0, 8).join(" AND ");
+  search.searchParams.set("q", `mediatype:movies AND (title:"${safeQuery}" OR title:(${titleTerms}))`);
   for (const field of ["identifier", "title", "year", "licenseurl", "rights"]) search.searchParams.append("fl[]", field);
-  search.searchParams.set("rows", "30");
+  search.searchParams.set("rows", "60");
   search.searchParams.set("page", "1");
   search.searchParams.set("output", "json");
   const response = await fetch(search);
@@ -790,9 +791,15 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
     const identifier = String(doc.identifier || "").trim();
     if (!identifier || seen.has(identifier.toLowerCase())) continue;
     seen.add(identifier.toLowerCase());
-    if (!isExactTitleMatch(query, doc.title, year, doc.year)) continue;
+    const candidateTitle = normalizeTitle(doc.title);
+    const wantedTitle = normalizeTitle(query);
+    const titleWords = wantedTitle.split(" ").filter(Boolean);
+    const titleCandidate = isExactTitleMatch(query, doc.title, year, doc.year)
+      || (titleWords.length > 1 && titleWords.every(word => candidateTitle.includes(word)));
+    if (!titleCandidate) continue;
+    const candidateYear = String(doc.year || "").match(/(?:18|19|20|21)\\d{2}/)?.[0] || "";
+    if (year && candidateYear && candidateYear !== year) continue;
     const license = normalizeLicense(doc.licenseurl || doc.rights);
-    if (!isLicenseCandidateForTest(license)) continue;
     const metaResponse = await fetch(`https://archive.org/metadata/${encodeURIComponent(identifier)}`);
     if (!metaResponse.ok) continue;
     const metadata = await metaResponse.json() as any;
