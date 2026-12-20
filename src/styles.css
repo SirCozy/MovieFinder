@@ -109,3 +109,16 @@
 /* GitHub OAuth admin sign-in link */
 .admin-login a.admin-refresh{text-decoration:none;justify-content:center;width:max-content;margin-top:20px}
 .admin-header{gap:12px;flex-wrap:wrap}
+
+.movie-details-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 14px 0 18px;
+  color: var(--muted, #a9a9b4);
+  font-size: 0.86rem;
+  line-height: 1.55;
+}
+.movie-details-meta span {
+  max-width: 100%;
+}
