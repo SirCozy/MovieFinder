@@ -40,3 +40,10 @@
 .media-switch{display:flex;gap:8px;margin-top:12px}.media-switch button{border:1px solid #ffffff2b;border-radius:6px;padding:8px 14px;background:#171923;color:#aaa;font-size:11px}.media-switch button.selected{background:#d9b578;color:#17130d;border-color:#d9b578;font-weight:700}
 .poster-fallback{height:100%;width:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:15px;text-align:center;color:#d9b578;background:linear-gradient(145deg,#282532,#11131c)}.poster-fallback span{font:500 13px 'Playfair Display',serif;color:#ddd;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .search-state,.search-message{display:flex;align-items:center;gap:10px;padding:18px 0;color:#aaa;font-size:13px}.search-message.error{color:#ff9b9b}.loader{width:17px;height:17px;border:2px solid #ffffff30;border-top-color:#d9b578;border-radius:50%;animation:mfspin .8s linear infinite}@keyframes mfspin{to{transform:rotate(360deg)}}.source-link{display:inline-block;margin-top:14px;color:#d9b578;font-size:11px}.status button{margin-top:12px}
+
+.quick-searches{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:13px;color:#888;font-size:10px}
+.quick-searches span{margin-right:3px}
+.quick-searches button{border:1px solid #ffffff24;border-radius:20px;padding:7px 11px;background:#151720;color:#d5c7ae;font-size:10px}
+.quick-searches button:active,.quick-searches button:hover{border-color:#d9b578;color:#f2d7a9}
+.search input::-webkit-calendar-picker-indicator{display:none!important}
+@media(max-width:700px){.quick-searches{gap:6px}.quick-searches button{padding:7px 9px;font-size:9px}}
