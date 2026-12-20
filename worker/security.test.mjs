@@ -6,6 +6,7 @@ import worker, {
   normalizeTitle,
   isExactTitleMatch,
   mapCinemetaMeta,
+  isAllowedArtworkUrl,
   isLicenseCandidateForTest,
   evaluateRights,
   markDonationVerified,
@@ -76,6 +77,33 @@ test("Cinemeta metadata mapping keeps IMDb identity, artwork and title-specific 
   assert.equal(result.runtime, "136 min");
   assert.equal(result.cast[0], "Keanu Reeves");
   assert.equal(mapCinemetaMeta({ id: "not-an-imdb-id", name: "Bad result" }, "movie"), null);
+});
+
+test("artwork proxy accepts only known HTTPS image hosts", () => {
+  assert.equal(isAllowedArtworkUrl("https://images.metahub.space/poster/medium/tt0133093/img"), true);
+  assert.equal(isAllowedArtworkUrl("https://upload.wikimedia.org/wikipedia/en/a/a9/Example.jpg"), true);
+  assert.equal(isAllowedArtworkUrl("http://images.metahub.space/poster.jpg"), false);
+  assert.equal(isAllowedArtworkUrl("https://evil.example/poster.jpg"), false);
+  assert.equal(isAllowedArtworkUrl("https://images.metahub.space.evil.example/poster.jpg"), false);
+  assert.equal(isAllowedArtworkUrl("https://user:pass@images.metahub.space/poster.jpg"), false);
+});
+
+test("catalog returns Cinemeta results without calling slower fallback providers", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return new Response(JSON.stringify({ metas: [{ id: "tt0133093", name: "The Matrix", releaseInfo: "1999", poster: "https://images.metahub.space/poster/medium/tt0133093/img", description: "A computer hacker learns the truth.", imdbRating: "8.7" }] }),
+      { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    const response = await worker.fetch(new Request("https://example.test/api/v1/catalog/search?query=The%20Matrix&type=movie"), env());
+    const payload = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(payload.provider, "cinemeta");
+    assert.equal(payload.results[0].title, "The Matrix");
+    assert.equal(calls, 1);
+  } finally { globalThis.fetch = originalFetch; }
 });
 
 test("constant-time token comparison accepts only exact matches", () => {
