@@ -264,3 +264,17 @@ test("payment verification is idempotent after a confirmed success", async () =>
   assert.equal(result, true);
   assert.equal(db.writes.length, 0);
 });
+
+
+test("video file filtering accepts Wikimedia Commons WebM and Ogg video files", () => {
+  const files = safeVideoFiles([
+    { name: "public-domain-feature.webm", format: "webm", size: "1200000" },
+    { name: "public-domain-short.ogv", format: "ogg video", size: "400000" },
+    { name: "not-a-video.jpg", format: "JPEG", size: "1000" },
+    { name: "unsupported.mp4", format: "unknown", size: "1000" },
+  ]);
+  assert.deepEqual(files.map(file => file.name), [
+    "public-domain-feature.webm",
+    "public-domain-short.ogv",
+  ]);
+});
