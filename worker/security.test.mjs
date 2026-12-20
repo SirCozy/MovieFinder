@@ -194,6 +194,12 @@ test("title matching supports release-year disambiguation without fuzzy false po
   assert.equal(isExactTitleMatch("Doomsday", "Doomsday Returns (2008)", "2008"), false);
 });
 
+test("exact title matches still respect a supplied release year", () => {
+  assert.equal(isExactTitleMatch("Night of the Living Dead", "Night of the Living Dead", "1968", "2017"), false);
+  assert.equal(isExactTitleMatch("Night of the Living Dead", "Night of the Living Dead", "1968", "1968"), true);
+  assert.equal(isExactTitleMatch("Night of the Living Dead", "Night of the Living Dead", "1968", ""), true);
+});
+
 test("Public Domain Mark metadata alone is not treated as a license marker", () => {
   assert.equal(isLicenseCandidateForTest("https://creativecommons.org/publicdomain/mark/1.0/"), false);
   assert.equal(isLicenseCandidateForTest("https://creativecommons.org/publicdomain/zero/1.0/"), true);
