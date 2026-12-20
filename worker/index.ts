@@ -501,9 +501,63 @@ async function searchOpenCatalog(url: URL) {
       return item;
     }
   }));
-  const finalResults = [...enrichedResults, ...results.slice(12)];
+  let finalResults = [...enrichedResults, ...results.slice(12)];
 
-  return json({ provider: "wikidata", media_type: type, total_results: finalResults.length, results: finalResults }, 200);
+  // TVmaze provides a free, keyless TV catalogue with stronger episode/show
+  // metadata and artwork coverage. Treat it as a supplemental metadata source,
+  // never as evidence that an episode or show is free to download.
+  if (type === "tv") {
+    try {
+      const tvmazeUrl = new URL("https://api.tvmaze.com/search/shows");
+      tvmazeUrl.searchParams.set("q", query);
+      const tvmazeResponse = await fetch(tvmazeUrl, {
+        headers: { Accept: "application/json", "User-Agent": "MovieFinder/0.1" },
+      });
+      if (tvmazeResponse.ok) {
+        const tvmazePayload = await tvmazeResponse.json() as any;
+        const normalizedTitle = (value: unknown) => String(value || "").normalize("NFKD")
+          .replace(/[\\u0300-\\u036f]/g, "").toLocaleLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+        const existing = new Map(finalResults.map((item: any) => [normalizedTitle(item.title), item]));
+        const supplemental: any[] = [];
+        for (const entry of Array.isArray(tvmazePayload) ? tvmazePayload.slice(0, 15) : []) {
+          const show = entry?.show;
+          if (!show || !Number.isInteger(show.id) || !show.name) continue;
+          const titleKey = normalizedTitle(show.name);
+          const poster = show.image?.original || show.image?.medium || null;
+          const overview = typeof show.summary === "string"
+            ? show.summary.replace(/<[^>]*>/g, " ").replace(/\\s+/g, " ").trim()
+            : "";
+          const sourceUrl = typeof show.url === "string" ? show.url : `https://www.tvmaze.com/shows/${show.id}`;
+          const match = existing.get(titleKey) as any;
+          if (match) {
+            match.poster_url = match.poster_url || poster;
+            match.overview = match.overview || overview;
+            match.artwork_source = match.artwork_source || (poster ? sourceUrl : null);
+            match.tvmaze_url = sourceUrl;
+            if (!match.genre && Array.isArray(show.genres)) match.genre = show.genres.slice(0, 3).join(", ");
+          } else {
+            supplemental.push({
+              id: `tvmaze-${show.id}`,
+              title: show.name,
+              overview,
+              release_date: show.premiered || null,
+              genre: Array.isArray(show.genres) ? show.genres.slice(0, 3).join(", ") : "",
+              poster_url: poster,
+              source: "tvmaze",
+              source_url: sourceUrl,
+              artwork_source: poster ? sourceUrl : null,
+              tvmaze_url: sourceUrl,
+            });
+          }
+        }
+        finalResults = [...finalResults, ...supplemental];
+      }
+    } catch {
+      // Wikidata remains the fallback if TVmaze is unavailable.
+    }
+  }
+
+  return json({ provider: type === "tv" ? "wikidata+tvmaze" : "wikidata", media_type: type, total_results: finalResults.length, results: finalResults }, 200);
 }
 async function searchMovies(url: URL, env: Env) {
   const query = (url.searchParams.get("query") || "").trim();
