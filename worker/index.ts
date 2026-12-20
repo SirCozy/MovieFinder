@@ -22,6 +22,7 @@ interface Env {
   GITHUB_OAUTH_CLIENT_ID?: string;
   GITHUB_OAUTH_CLIENT_SECRET?: string;
   ADMIN_GITHUB_USERNAME?: string;
+  OPENSUBTITLES_API_KEY?: string;
 }
 const ALLOWED_EVENTS = new Set([
   "page_view", "movie_search", "movie_open", "watchlist_add",
@@ -884,6 +885,70 @@ async function searchWikimediaCommonsCandidates(query: string, year: string, env
   return results;
 }
 
+async function searchOpenSubtitles(url: URL, env: Env): Promise<Response> {
+  const query = (url.searchParams.get("query") || "").trim();
+  const year = (url.searchParams.get("year") || "").trim();
+  const language = (url.searchParams.get("language") || "en").trim().toLowerCase();
+  if (query.length < 2 || query.length > 120 || (year && !/^(18|19|20|21)\d{2}$/.test(year)) || !/^[a-z]{2,3}(?:-[a-z]{2})?$/.test(language)) return error("Enter a valid title, optional release year and language code.", 422);
+  if (!env.OPENSUBTITLES_API_KEY) return json({ provider: "opensubtitles", status: "not_configured", results: [], message: "Subtitle search is not configured yet. MovieFinder needs an OpenSubtitles API key before it can search." }, 503);
+  const params = new URLSearchParams();
+  params.set("languages", language);
+  if (year) params.set("year", year);
+  params.set("query", query.toLowerCase());
+  const searchUrl = new URL("https://api.opensubtitles.com/api/v1/subtitles");
+  for (const [key, value] of [...params.entries()].sort(([a], [b]) => a.localeCompare(b))) searchUrl.searchParams.set(key, value);
+  try {
+    const response = await fetch(searchUrl.toString(), { headers: { Accept: "application/json", "Api-Key": env.OPENSUBTITLES_API_KEY, "User-Agent": "MovieFinder v0.1" } });
+    if (!response.ok) {
+      if (response.status === 429) return error("Subtitle provider rate limit reached. Please try again shortly.", 429);
+      if (response.status === 401 || response.status === 403) return error("Subtitle provider credentials are not accepted. MovieFinder needs a valid API key.", 503);
+      return error("Subtitle provider is temporarily unavailable.", 502);
+    }
+    const payload = await response.json() as any;
+    const results = (Array.isArray(payload?.data) ? payload.data : []).slice(0, 20).map((item: any) => {
+      const a = item?.attributes || {};
+      const file = Array.isArray(a.files) ? a.files[0] : null;
+      const subtitleId = String(a.subtitle_id || item?.id || "");
+      return {
+        id: subtitleId,
+        file_id: file?.file_id ? String(file.file_id) : null,
+        language: String(a.language || language),
+        language_name: String(a.language_name || a.language || language),
+        release: String(a.release || a.feature_details?.movie_name || query),
+        year: a.feature_details?.year ? String(a.feature_details.year) : null,
+        moviehash_match: a.moviehash_match === true,
+        hearing_impaired: a.hearing_impaired === true,
+        download_count: Number(a.download_count || 0),
+        rating: Number(a.ratings || 0),
+        format: String(file?.file_name || "").split(".").pop()?.toLowerCase() || "subtitle",
+        source_page: subtitleId ? "https://www.opensubtitles.com/en/subtitles/" + encodeURIComponent(subtitleId) : "https://www.opensubtitles.com/",
+      };
+    }).filter((item: any) => item.id && item.file_id);
+    return json({ provider: "opensubtitles", status: "available", total: Number(payload?.total_count || results.length), results });
+  } catch { return error("Subtitle provider could not be reached. Please try again.", 502); }
+}
+
+async function createSubtitleDownload(request: Request, env: Env): Promise<Response> {
+  if (!env.OPENSUBTITLES_API_KEY) return error("Subtitle downloads are not configured yet.", 503);
+  let body: any;
+  try { body = await request.json(); } catch { return error("Invalid JSON body.", 400); }
+  const fileId = String(body?.file_id || "").trim();
+  if (!/^\d{1,15}$/.test(fileId)) return error("A valid subtitle file is required.", 422);
+  try {
+    const response = await fetch("https://api.opensubtitles.com/api/v1/download", {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json", "Api-Key": env.OPENSUBTITLES_API_KEY, "User-Agent": "MovieFinder v0.1" },
+      body: JSON.stringify({ file_id: Number(fileId), sub_format: "srt" }),
+    });
+    if (!response.ok) return error(response.status === 429 ? "Subtitle download limit reached. Try again later." : "The subtitle provider could not prepare this file.", response.status === 429 ? 429 : 502);
+    const payload = await response.json() as any;
+    let link: URL;
+    try { link = new URL(String(payload?.link || "")); } catch { return error("Subtitle provider returned an invalid download link.", 502); }
+    if (link.protocol !== "https:" || !["dl.opensubtitles.com", "www.opensubtitles.com", "opensubtitles.com"].includes(link.hostname.toLowerCase())) return error("Subtitle provider returned an untrusted download host.", 502);
+    return json({ link: link.toString(), file_name: String(payload?.file_name || "subtitle.srt"), remaining: payload?.remaining ?? null });
+  } catch { return error("Subtitle download service is temporarily unavailable.", 502); }
+}
+
 async function searchDownloadCandidates(url: URL, env: Env) {
   const query = (url.searchParams.get("query") || "").trim();
   const year = (url.searchParams.get("year") || "").trim();
@@ -1033,6 +1098,8 @@ export default {
     if (url.pathname === "/health" && request.method === "GET") return json({ status: "ok", service: "moviefinder-api" });
     const rateBucket = url.pathname === "/api/v1/catalog/search" || url.pathname === "/api/v1/movies/search" ? "catalog"
       : url.pathname === "/api/v1/download-candidates" ? "downloads"
+      : url.pathname === "/api/v1/subtitles/search" ? "downloads"
+      : url.pathname === "/api/v1/subtitles/download" ? "downloads"
       : url.pathname === "/api/v1/analytics/events" ? "analytics"
       : url.pathname === "/api/v1/sponsors/active" ? "sponsors"
       : url.pathname === "/api/v1/donations/initialize" ? "donations"
@@ -1046,6 +1113,8 @@ export default {
     if (url.pathname === "/api/v1/catalog/search" && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchOpenCatalog(url)).catch(() => error("Search provider is temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/movies/search" && request.method === "GET") return searchMovies(url, env);
     if (url.pathname === "/api/v1/download-candidates" && request.method === "GET") return searchDownloadCandidates(url, env);
+    if (url.pathname === "/api/v1/subtitles/search" && request.method === "GET") return searchOpenSubtitles(url, env);
+    if (url.pathname === "/api/v1/subtitles/download" && request.method === "POST") return createSubtitleDownload(request, env);
     if (url.pathname === "/api/v1/analytics/events" && request.method === "POST") return analytics(request, env);
     if (url.pathname === "/api/v1/donations/initialize" && request.method === "POST") return initializeDonation(request, env);
     if (url.pathname === "/api/v1/donations/verify" && request.method === "POST") return verifyDonation(request, env);
