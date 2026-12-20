@@ -20,6 +20,9 @@ interface Env {
   RATE_LIMIT_SALT?: string;
   PAYSTACK_SECRET_KEY?: string;
   APP_BASE_URL?: string;
+  GITHUB_OAUTH_CLIENT_ID?: string;
+  GITHUB_OAUTH_CLIENT_SECRET?: string;
+  ADMIN_GITHUB_USERNAME?: string;
 }
 const ALLOWED_EVENTS = new Set([
   "page_view", "movie_search", "movie_open", "watchlist_add",
@@ -39,7 +42,7 @@ const SECURITY_HEADERS = {
   "Referrer-Policy": "strict-origin-when-cross-origin",
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
 };
-const json = (data: unknown, status = 200) => Response.json(data, { status, headers: SECURITY_HEADERS });
+const json = (data: unknown, status = 200, extraHeaders: Record<string,string> = {}) => Response.json(data, { status, headers: { ...SECURITY_HEADERS, ...extraHeaders } });
 const error = (message: string, status: number) => json({ detail: message }, status);
 
 export function safeEqual(a: string, b: string): boolean {
@@ -152,6 +155,113 @@ const PAYSTACK_API = "https://api.paystack.co";
 async function sha256(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function oauthEnabled(env: Env): boolean {
+  return Boolean(env.GITHUB_OAUTH_CLIENT_ID && env.GITHUB_OAUTH_CLIENT_SECRET && env.ADMIN_GITHUB_USERNAME);
+}
+function cookieValue(request: Request, name: string): string {
+  const cookie = request.headers.get("Cookie") || "";
+  for (const part of cookie.split(";")) {
+    const [key, ...value] = part.trim().split("=");
+    if (key === name) return value.join("=");
+  }
+  return "";
+}
+function randomToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+function cookieHeader(name: string, value: string, maxAge: number, path = "/api/v1/admin"): string {
+  return `${name}=${value}; HttpOnly; Secure; SameSite=Lax; Path=${path}; Max-Age=${maxAge}`;
+}
+async function currentAdmin(request: Request, env: Env): Promise<string | null> {
+  if (!oauthEnabled(env)) return authorized(request, env) ? "legacy-token" : null;
+  const token = cookieValue(request, "mf_admin_session");
+  if (!token) return null;
+  const row = await env.DB.prepare("SELECT github_login FROM admin_sessions WHERE token_hash=? AND expires_at > unixepoch()")
+    .bind(await sha256(token)).first<{github_login:string}>();
+  return row?.github_login || null;
+}
+async function adminAllowed(request: Request, env: Env): Promise<boolean> {
+  return Boolean(await currentAdmin(request, env));
+}
+function validAdminOrigin(request: Request, env: Env): boolean {
+  const origin = request.headers.get("Origin");
+  if (!origin) return false;
+  try { return new URL(origin).origin === new URL(env.APP_BASE_URL || request.url).origin; }
+  catch { return false; }
+}
+async function adminAuthStatus(request: Request, env: Env): Promise<Response> {
+  if (!oauthEnabled(env)) return json({ mode: "token", authenticated: false });
+  const username = await currentAdmin(request, env);
+  return json({ mode: "github", authenticated: Boolean(username), username: username || null });
+}
+async function startGitHubLogin(request: Request, env: Env): Promise<Response> {
+  if (!oauthEnabled(env)) return error("GitHub administrator login is not configured yet.", 503);
+  const state = randomToken();
+  await env.DB.prepare("DELETE FROM admin_oauth_states WHERE expires_at <= unixepoch()").run();
+  await env.DB.prepare("INSERT INTO admin_oauth_states (state_hash, expires_at) VALUES (?, unixepoch() + 600)")
+    .bind(await sha256(state)).run();
+  const callback = `${new URL(request.url).origin}/api/v1/admin/auth/callback`;
+  const authorize = new URL("https://github.com/login/oauth/authorize");
+  authorize.searchParams.set("client_id", env.GITHUB_OAUTH_CLIENT_ID!);
+  authorize.searchParams.set("redirect_uri", callback);
+  authorize.searchParams.set("scope", "read:user");
+  authorize.searchParams.set("state", state);
+  return new Response(null, { status: 302, headers: {
+    Location: authorize.toString(),
+    "Set-Cookie": cookieHeader("mf_oauth_state", state, 600, "/api/v1/admin/auth"),
+    ...SECURITY_HEADERS,
+  }});
+}
+async function finishGitHubLogin(request: Request, env: Env): Promise<Response> {
+  if (!oauthEnabled(env)) return error("GitHub administrator login is not configured.", 503);
+  const url = new URL(request.url);
+  const code = url.searchParams.get("code") || "";
+  const state = url.searchParams.get("state") || "";
+  const stateCookie = cookieValue(request, "mf_oauth_state");
+  const clearState = "mf_oauth_state=; HttpOnly; Secure; SameSite=Lax; Path=/api/v1/admin/auth; Max-Age=0";
+  if (!code || !state || !stateCookie || !safeEqual(state, stateCookie)) {
+    return new Response("Invalid administrator login state.", { status: 400, headers: { "Set-Cookie": clearState, ...SECURITY_HEADERS } });
+  }
+  const stateRow = await env.DB.prepare("SELECT state_hash FROM admin_oauth_states WHERE state_hash=? AND expires_at > unixepoch()")
+    .bind(await sha256(state)).first<{state_hash:string}>();
+  if (!stateRow) return new Response("Login request expired. Please try again.", { status: 400, headers: { "Set-Cookie": clearState, ...SECURITY_HEADERS } });
+  await env.DB.prepare("DELETE FROM admin_oauth_states WHERE state_hash=?").bind(stateRow.state_hash).run();
+
+  const tokenResponse = await fetch("https://github.com/login/oauth/access_token", {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({ client_id: env.GITHUB_OAUTH_CLIENT_ID, client_secret: env.GITHUB_OAUTH_CLIENT_SECRET, code }),
+  });
+  if (!tokenResponse.ok) return new Response("GitHub login could not be completed.", { status: 502, headers: { "Set-Cookie": clearState, ...SECURITY_HEADERS } });
+  const tokenPayload = await tokenResponse.json() as {access_token?:string;error?:string};
+  if (!tokenPayload.access_token) return new Response("GitHub did not issue an access token.", { status: 401, headers: { "Set-Cookie": clearState, ...SECURITY_HEADERS } });
+  const profileResponse = await fetch("https://api.github.com/user", {
+    headers: { Authorization: `Bearer ${tokenPayload.access_token}`, Accept: "application/vnd.github+json", "User-Agent": "MovieFinder-Admin" },
+  });
+  if (!profileResponse.ok) return new Response("Could not verify the GitHub account.", { status: 502, headers: { "Set-Cookie": clearState, ...SECURITY_HEADERS } });
+  const profile = await profileResponse.json() as {login?:string};
+  const login = String(profile.login || "");
+  if (!login || login.toLowerCase() !== env.ADMIN_GITHUB_USERNAME!.trim().replace(/^@/, "").toLowerCase()) {
+    return new Response("This GitHub account is not authorized to administer MovieFinder.", { status: 403, headers: { "Set-Cookie": clearState, ...SECURITY_HEADERS } });
+  }
+  const session = randomToken();
+  await env.DB.prepare("INSERT INTO admin_sessions (token_hash, github_login, expires_at) VALUES (?, ?, unixepoch() + 28800)")
+    .bind(await sha256(session), login).run();
+  const destination = `${(env.APP_BASE_URL || url.origin).replace(/\/$/, "")}/admin`;
+  return new Response(null, { status: 302, headers: {
+    Location: destination,
+    "Set-Cookie": [clearState, cookieHeader("mf_admin_session", session, 28800)].join(", "),
+    ...SECURITY_HEADERS,
+  }});
+}
+async function endAdminSession(request: Request, env: Env): Promise<Response> {
+  if (!validAdminOrigin(request, env)) return error("Invalid request origin.", 403);
+  const token = cookieValue(request, "mf_admin_session");
+  if (token) await env.DB.prepare("DELETE FROM admin_sessions WHERE token_hash=?").bind(await sha256(token)).run();
+  return json({ success: true }, 200, { "Set-Cookie": "mf_admin_session=; HttpOnly; Secure; SameSite=Lax; Path=/api/v1/admin; Max-Age=0" });
 }
 async function paystackVerify(reference: string, env: Env): Promise<any | null> {
   const response = await fetch(`${PAYSTACK_API}/transaction/verify/${encodeURIComponent(reference)}`, {
@@ -578,25 +688,21 @@ export default {
     if (url.pathname === "/api/v1/donations/verify" && request.method === "POST") return verifyDonation(request, env);
     if (url.pathname === "/api/v1/payments/paystack/webhook" && request.method === "POST") return paystackWebhook(request, env);
     if (url.pathname === "/api/v1/sponsors/active" && request.method === "GET") return activeSponsors(env);
-    if (url.pathname === "/api/v1/admin/sponsors" && ["GET","POST","DELETE"].includes(request.method)) {
-      if (!env.ADMIN_API_TOKEN) return error("Admin access is not configured.", 503);
-      if (!authorized(request, env)) return error("Invalid admin token.", 401);
-      return sponsorPlacements(request, env);
-    }
-    if (url.pathname === "/api/v1/admin/security" && request.method === "GET") {
-      if (!env.ADMIN_API_TOKEN) return error("Admin access is not configured.", 503);
-      if (!authorized(request, env)) return error("Invalid admin token.", 401);
-      return adminSecurity(env);
-    }
-    if (url.pathname === "/api/v1/admin/analytics" && request.method === "GET") {
-      if (!env.ADMIN_API_TOKEN) return error("Admin access is not configured.", 503);
-      if (!authorized(request, env)) return error("Invalid admin token.", 401);
-      return adminAnalytics(env);
-    }
-    if (url.pathname === "/api/v1/admin/rights-reviews" && (request.method === "GET" || request.method === "POST")) {
-      if (!env.ADMIN_API_TOKEN) return error("Admin access is not configured.", 503);
-      if (!authorized(request, env)) return error("Invalid admin token.", 401);
-      return rightsReviews(request, env);
+    if (url.pathname === "/api/v1/admin/auth/status" && request.method === "GET") return adminAuthStatus(request, env);
+    if (url.pathname === "/api/v1/admin/auth/login" && request.method === "GET") return startGitHubLogin(request, env);
+    if (url.pathname === "/api/v1/admin/auth/callback" && request.method === "GET") return finishGitHubLogin(request, env);
+    if (url.pathname === "/api/v1/admin/auth/logout" && request.method === "POST") return endAdminSession(request, env);
+    const adminRoute = url.pathname === "/api/v1/admin/sponsors" || url.pathname === "/api/v1/admin/security" ||
+      url.pathname === "/api/v1/admin/analytics" || url.pathname === "/api/v1/admin/rights-reviews";
+    if (adminRoute) {
+      if (oauthEnabled(env) && ["POST","DELETE","PUT","PATCH"].includes(request.method) && !validAdminOrigin(request, env)) return error("Invalid request origin.", 403);
+      if (!oauthEnabled(env) && !env.ADMIN_API_TOKEN) return error("Admin access is not configured.", 503);
+      if (!await adminAllowed(request, env)) return error("Administrator authentication required.", 401);
+      if (url.pathname === "/api/v1/admin/sponsors" && ["GET","POST","DELETE"].includes(request.method)) return sponsorPlacements(request, env);
+      if (url.pathname === "/api/v1/admin/security" && request.method === "GET") return adminSecurity(env);
+      if (url.pathname === "/api/v1/admin/analytics" && request.method === "GET") return adminAnalytics(env);
+      if (url.pathname === "/api/v1/admin/rights-reviews" && ["GET","POST"].includes(request.method)) return rightsReviews(request, env);
+      return error("Method not allowed.", 405);
     }
     if (url.pathname.startsWith("/api/")) return error("Not found.", 404);
     return error("Not found.", 404);
