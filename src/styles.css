@@ -67,3 +67,11 @@
 .support-disabled{width:100%;padding:13px;border:0;border-radius:6px;background:#3a362f;color:#aaa;font-weight:700}
 .support-disabled:disabled{opacity:1;cursor:not-allowed}
 @media(max-width:700px){.support-section{margin:0 18px 42px;padding:20px;align-items:stretch;flex-direction:column}.support-section h2{font-size:25px}.support-section>button{width:100%}footer{flex-wrap:wrap}.footer-support{margin-left:auto}.support-modal{padding:24px}}
+
+.support-email-label{display:block;color:#bbb;font-size:11px;margin:4px 0 7px}
+.support-email{display:block;width:100%;padding:12px 13px;border:1px solid #ffffff25;border-radius:6px;background:#191b24;color:#fff;font-size:13px;outline:none}
+.support-email:focus{border-color:#d9b578}
+.support-status{padding:10px 12px;border:1px solid #d9b57855;border-radius:6px;background:#d9b57810;color:#e6cc9e!important;font-size:11px!important;margin:12px 0!important}
+.support-checkout{width:100%;padding:13px;border:0;border-radius:6px;background:#d9b578;color:#17130d;font-weight:700;font-size:12px}
+.support-checkout:disabled{opacity:.55;cursor:not-allowed}
+.support-modal .support-note{margin:12px 0 0;font-size:10px;color:#999}
