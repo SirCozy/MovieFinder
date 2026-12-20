@@ -5,6 +5,7 @@ import worker, {
   safeVideoFiles,
   normalizeTitle,
   isExactTitleMatch,
+  mapCinemetaMeta,
   isLicenseCandidateForTest,
   evaluateRights,
   markDonationVerified,
@@ -53,6 +54,29 @@ class FakeD1 {
 function env(overrides = {}) {
   return { DB: new FakeD1(), ...overrides };
 }
+
+
+test("Cinemeta metadata mapping keeps IMDb identity, artwork and title-specific details", () => {
+  const result = mapCinemetaMeta({
+    id: "tt0133093",
+    name: "The Matrix",
+    releaseInfo: "1999",
+    poster: "https://images.example.test/matrix.jpg",
+    description: "A computer hacker learns the truth.",
+    genres: ["Action", "Sci-Fi"],
+    imdbRating: "8.7",
+    runtime: "136 min",
+    director: ["Lana Wachowski", "Lilly Wachowski"],
+    cast: ["Keanu Reeves", "Laurence Fishburne"],
+  }, "movie");
+  assert.equal(result.title, "The Matrix");
+  assert.equal(result.imdb_id, "tt0133093");
+  assert.equal(result.release_date, "1999-01-01");
+  assert.equal(result.imdb_rating, "8.7");
+  assert.equal(result.runtime, "136 min");
+  assert.equal(result.cast[0], "Keanu Reeves");
+  assert.equal(mapCinemetaMeta({ id: "not-an-imdb-id", name: "Bad result" }, "movie"), null);
+});
 
 test("constant-time token comparison accepts only exact matches", () => {
   assert.equal(safeEqual("secret-token", "secret-token"), true);
