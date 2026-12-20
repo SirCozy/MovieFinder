@@ -119,12 +119,32 @@ async function searchOpenCatalog(url: URL) {
   const entitiesUrl = new URL("https://www.wikidata.org/w/api.php");
   entitiesUrl.searchParams.set("action", "wbgetentities");
   entitiesUrl.searchParams.set("ids", ids.join("|"));
-  entitiesUrl.searchParams.set("props", "claims");
+  entitiesUrl.searchParams.set("props", "claims|labels");
   entitiesUrl.searchParams.set("languages", "en");
   entitiesUrl.searchParams.set("format", "json");
   const entitiesResponse = await fetch(entitiesUrl, { headers });
   if (!entitiesResponse.ok) return error("Open metadata provider is temporarily unavailable.", 502);
   const entitiesPayload = await entitiesResponse.json() as any;
+  const genreIds = Array.from(new Set(ids.flatMap((id: string) => {
+    const claims = entitiesPayload?.entities?.[id]?.claims || {};
+    return (Array.isArray(claims.P136) ? claims.P136 : [])
+      .map((claim: any) => claim?.mainsnak?.datavalue?.value?.id)
+      .filter((value: unknown): value is string => typeof value === "string" && /^Q[1-9][0-9]*$/.test(value));
+  })));
+  let genreEntities: Record<string, any> = {};
+  if (genreIds.length) {
+    const genreUrl = new URL("https://www.wikidata.org/w/api.php");
+    genreUrl.searchParams.set("action", "wbgetentities");
+    genreUrl.searchParams.set("ids", genreIds.slice(0, 100).join("|"));
+    genreUrl.searchParams.set("props", "labels");
+    genreUrl.searchParams.set("languages", "en");
+    genreUrl.searchParams.set("format", "json");
+    const genreResponse = await fetch(genreUrl, { headers });
+    if (genreResponse.ok) {
+      const genrePayload = await genreResponse.json() as any;
+      genreEntities = genrePayload?.entities || {};
+    }
+  }
   const acceptedTypes = type === "movie"
     ? new Set(["Q11424", "Q24869", "Q24862", "Q202866"])
     : new Set(["Q5398426", "Q15416", "Q21191270"]);
@@ -144,17 +164,29 @@ async function searchOpenCatalog(url: URL) {
     const releaseValue = releaseClaim?.mainsnak?.datavalue?.value?.time;
     const imdbClaim = Array.isArray(claims.P345) ? claims.P345[0] : null;
     const imdbValue = imdbClaim?.mainsnak?.datavalue?.value;
+    const genreClaims = Array.isArray(claims.P136) ? claims.P136 : [];
+    const genres = genreClaims
+      .map((claim: any) => claim?.mainsnak?.datavalue?.value?.id)
+      .map((genreId: string) => genreEntities[genreId]?.labels?.en?.value)
+      .filter((label: unknown): label is string => typeof label === "string");
     return [{
       id,
       title: item.label || id,
       overview: item.description || "",
       release_date: typeof releaseValue === "string" ? releaseValue.replace(/^\+/, "").slice(0, 10) : null,
+      genre: genres.slice(0, 3).join(", "),
       poster_url: null,
       imdb_id: typeof imdbValue === "string" ? imdbValue : null,
       source: "wikidata",
       source_url: `https://www.wikidata.org/wiki/${id}`,
       artwork_source: null,
     }];
+  }).sort((a: any, b: any) => {
+    const needle = query.toLocaleLowerCase();
+    const aTitle = a.title.toLocaleLowerCase();
+    const bTitle = b.title.toLocaleLowerCase();
+    const score = (title: string) => title === needle ? 0 : title.startsWith(needle) ? 1 : 2;
+    return score(aTitle) - score(bTitle) || aTitle.localeCompare(bTitle);
   });
 
   return json({ provider: "wikidata", media_type: type, total_results: results.length, results }, 200);
@@ -280,7 +312,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/health" && request.method === "GET") return json({ status: "ok", service: "moviefinder-api" });
-    if (url.pathname === "/api/v1/catalog/search" && request.method === "GET") return searchOpenCatalog(url);
+    if (url.pathname === "/api/v1/catalog/search" && request.method === "GET") return searchOpenCatalog(url).catch(() => error("Search provider is temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/movies/search" && request.method === "GET") return searchMovies(url, env);
     if (url.pathname === "/api/v1/download-candidates" && request.method === "GET") return searchDownloadCandidates(url);
     if (url.pathname === "/api/v1/analytics/events" && request.method === "POST") return analytics(request, env);
