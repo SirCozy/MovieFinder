@@ -1,6 +1,12 @@
 # MovieFinder
 
-MovieFinder is a mobile-first movie discovery and legal offline-viewing interface. The initial MVP focuses on title discovery, watchlists, honest source-availability states, and authorized-source candidate checks. Subtitle search is intentionally paused until provider access is ready.
+**Public Beta · Ad-free movie discovery**
+
+MovieFinder is an ad-free movie discovery app that checks free-source catalogues such as the Internet Archive, Library of Congress, and Wikimedia Commons. Search films and TV shows, explore catalogue matches, and save a watchlist. A catalogue listing is not proof that a file is free to download: MovieFinder only enables direct downloads after an exact file has passed a rights review. Direct-download availability is still being rolled out, and subtitle search is paused for this beta.
+
+**Beta link:** https://moviefinder.twistytiger247.workers.dev
+
+Please expect occasional provider outages, incomplete catalogue matches, and features still under development. Feedback from early testers will guide the next updates.
 
 ## Current status
 
@@ -25,7 +31,7 @@ MovieFinder is a mobile-first movie discovery and legal offline-viewing interfac
 - [x] Private analytics dashboard at `/admin` with GitHub OAuth administrator sessions (OAuth setup required)
 - [x] Persistent production database foundation (Cloudflare D1; Worker deployment still pending)\n- [ ] Authenticated admin accounts (current admin access uses a shared secret)
 
-**Important:** The production Worker and static frontend are deployed to Cloudflare. Recent repository changes are not considered live until their GitHub Actions deployment succeeds. Verified direct movie downloads, subtitle listings, and media playback are not yet connected. Metadata results never imply that a title is free to download. Paystack checkout remains disabled until `PAYSTACK_SECRET_KEY` is configured. Sponsor campaign controls are available in the private dashboard, but public ad placements are not yet rendered.
+**Important:** The production Worker and static frontend are deployed to Cloudflare. Recent repository changes are not considered live until their GitHub Actions deployment succeeds. MovieFinder is an ad-free discovery beta, not a one-click movie downloader. Candidate listings can be explored, but direct downloads only appear after an exact file has passed a documented rights review. Subtitle search and media playback are not available in this beta. Metadata results never imply that a title is free to download.
 
 ## Tech stack
 
