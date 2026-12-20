@@ -1224,18 +1224,21 @@ async function adminFeedback(env: Env): Promise<Response> {
 }
 
 
+
 async function captureDailyReport(env: Env, reportDate: string): Promise<void> {
+  const startUtc = `${reportDate} 00:00:00`;
+  const endUtc = new Date(Date.parse(`${reportDate}T00:00:00.000Z`) + 86400000).toISOString().slice(0,10) + " 00:00:00";
   const [usage, eventRows, traffic, security, filtered] = await Promise.all([
-    env.DB.prepare("SELECT COUNT(*) AS total_events, COUNT(DISTINCT anonymous_session_id) AS unique_sessions FROM usage_events WHERE date(created_at)=?")
-      .bind(reportDate).first<{total_events:number;unique_sessions:number}>(),
-    env.DB.prepare("SELECT event_name, COUNT(*) AS count FROM usage_events WHERE date(created_at)=? GROUP BY event_name ORDER BY count DESC")
-      .bind(reportDate).all<{event_name:string;count:number}>(),
-    env.DB.prepare("SELECT COALESCE(SUM(total_requests),0) AS total, COALESCE(SUM(allowed_requests),0) AS not_blocked, COALESCE(SUM(blocked_requests),0) AS rejected FROM api_traffic_hourly WHERE date(hour_bucket)=?")
-      .bind(reportDate).first<{total:number;not_blocked:number;rejected:number}>(),
-    env.DB.prepare("SELECT COUNT(*) AS blocks, COUNT(DISTINCT ip_hash) AS unique_clients FROM security_events WHERE date(created_at)=? AND event_type='rate_limit_blocked'")
-      .bind(reportDate).first<{blocks:number;unique_clients:number}>(),
-    env.DB.prepare("SELECT COALESCE(SUM(event_count),0) AS count FROM analytics_filtered_events WHERE date(hour_bucket)=?")
-      .bind(reportDate).first<{count:number}>(),
+    env.DB.prepare("SELECT COUNT(*) AS total_events, COUNT(DISTINCT anonymous_session_id) AS unique_sessions FROM usage_events WHERE created_at >= ? AND created_at < ?")
+      .bind(startUtc,endUtc).first<{total_events:number;unique_sessions:number}>(),
+    env.DB.prepare("SELECT event_name, COUNT(*) AS count FROM usage_events WHERE created_at >= ? AND created_at < ? GROUP BY event_name ORDER BY count DESC")
+      .bind(startUtc,endUtc).all<{event_name:string;count:number}>(),
+    env.DB.prepare("SELECT COALESCE(SUM(total_requests),0) AS total, COALESCE(SUM(allowed_requests),0) AS not_blocked, COALESCE(SUM(blocked_requests),0) AS rejected FROM api_traffic_hourly WHERE hour_bucket >= ? AND hour_bucket < ?")
+      .bind(startUtc,endUtc).first<{total:number;not_blocked:number;rejected:number}>(),
+    env.DB.prepare("SELECT COUNT(*) AS blocks, COUNT(DISTINCT ip_hash) AS unique_clients FROM security_events WHERE created_at >= ? AND created_at < ? AND event_type='rate_limit_blocked'")
+      .bind(startUtc,endUtc).first<{blocks:number;unique_clients:number}>(),
+    env.DB.prepare("SELECT COALESCE(SUM(event_count),0) AS count FROM analytics_filtered_events WHERE hour_bucket >= ? AND hour_bucket < ?")
+      .bind(startUtc,endUtc).first<{count:number}>(),
   ]);
   await env.DB.prepare(`INSERT INTO daily_reports
     (report_date,total_events,unique_sessions,api_total,api_not_blocked,api_rejected,rate_limit_blocks,unique_blocked_clients,filtered_automated_events,event_breakdown_json)
@@ -1246,12 +1249,8 @@ async function captureDailyReport(env: Env, reportDate: string): Promise<void> {
       JSON.stringify(eventRows.results||[])).run();
 }
 async function adminReports(env: Env): Promise<Response> {
-  const [lifetime,reports]=await Promise.all([
-    env.DB.prepare("SELECT COUNT(*) AS total_events, COUNT(DISTINCT anonymous_session_id) AS unique_sessions FROM usage_events")
-      .first<{total_events:number;unique_sessions:number}>(),
-    env.DB.prepare("SELECT report_date,total_events,unique_sessions,api_total,api_not_blocked,api_rejected,rate_limit_blocks,unique_blocked_clients,filtered_automated_events,event_breakdown_json,created_at FROM daily_reports ORDER BY report_date DESC LIMIT 365").all(),
-  ]);
-  return json({lifetime:{total_events:Number(lifetime?.total_events||0),unique_sessions:Number(lifetime?.unique_sessions||0)},daily_reports:reports.results||[]});
+  const reports = await env.DB.prepare("SELECT report_date,total_events,unique_sessions,api_total,api_not_blocked,api_rejected,rate_limit_blocks,unique_blocked_clients,filtered_automated_events,event_breakdown_json,created_at FROM daily_reports ORDER BY report_date DESC LIMIT 365").all();
+  return json({daily_reports:reports.results||[]});
 }
 
 async function adminAnalytics(env: Env) {
@@ -1415,9 +1414,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 }
 
 export default {
-  async scheduled(_controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
-    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0,10);
-    await captureDailyReport(env, yesterday);
+  async scheduled(controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
+    if (controller.cron !== "15 0 * * *") return;
+    const scheduledDate = new Date(controller.scheduledTime);
+    const previousUtcDay = new Date(Date.UTC(
+      scheduledDate.getUTCFullYear(), scheduledDate.getUTCMonth(), scheduledDate.getUTCDate() - 1,
+    )).toISOString().slice(0,10);
+    await captureDailyReport(env, previousUtcDay);
   },
   async fetch(request: Request, env: Env): Promise<Response> {
     const response = await handleWorkerRequest(request, env);
