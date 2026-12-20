@@ -5,13 +5,13 @@ MovieFinder is a mobile-first movie discovery and legal offline-viewing interfac
 ## Current status
 
 - [x] Responsive dark cinema UI
-- [x] Live movie and TV title search through Wikidata
+- [x] Multi-provider movie and TV search through Cinemeta, Wikidata, and TVmaze
 - [x] Search loading, empty, and error states
 - [x] Movie and TV detail view with metadata-source link
 - [x] Watchlist interactions
 - [x] Conservative no-verified-free-source messaging
 - [ ] Verified download quality and subtitle listings
-- [x] Provider-independent movie and TV metadata search (Wikidata)
+- [x] Provider-fallback metadata search (Cinemeta primary, Wikidata fallback, TVmaze TV supplement)
 - [ ] Live authorized-source adapters and download manager
 - [ ] Live subtitle provider integration
 - [ ] User-file subtitle generation
@@ -57,7 +57,7 @@ The production hosting target is Cloudflare Workers with Static Assets and D1. T
 - D1 migrations: `migrations/0001_initial.sql` through `migrations/0004_admin_oauth_sessions.sql` (applied to the connected production D1 database)
 - Worker configuration: `cloudflare.config.ts`
 
-The Worker implements health checks, open movie and TV metadata search through Wikidata, optional TMDB movie search (not currently used by the frontend), conservative Internet Archive candidate discovery, anonymous usage events, and protected admin analytics/rights-review endpoints. It does not expose direct movie download URLs.
+The Worker implements health checks, multi-provider movie and TV metadata search (Cinemeta with Wikidata fallback and TVmaze supplementation), optional TMDB movie search (not currently used by the frontend), conservative Internet Archive candidate discovery, anonymous usage events, and protected admin analytics/rights-review endpoints. Cinemeta is an upstream metadata catalogue, not a MovieFinder-owned database; provider availability and usage terms can change. Metadata and artwork do not establish download rights. It does not expose direct movie download URLs.
 
 ### Automatic GitHub-to-Cloudflare deployment
 
@@ -104,7 +104,7 @@ The frontend sends an allow-listed set of anonymous events to the same-origin Cl
 
 ## Planned integrations
 
-- TMDB for movie metadata and artwork (requires an API key and compliance with TMDB terms/attribution requirements).
+- TMDB as a potential additional metadata provider (requires API access and compliance with TMDB terms/attribution requirements).
 - Internet Archive and other repositories only where the individual item has an explicit, verified download permission/license.
 - OpenSubtitles or another authorized subtitle provider, subject to its API terms and credentials.
 - Subtitle generation for user-provided or otherwise authorized media files.
