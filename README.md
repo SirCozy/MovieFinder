@@ -20,7 +20,7 @@ MovieFinder is a mobile-first movie discovery and legal offline-viewing interfac
 - [x] Private analytics dashboard at `/admin` (requires deployed/configured backend)
 - [x] Persistent production database foundation (Cloudflare D1; Worker deployment still pending)\n- [ ] Authenticated admin accounts (current admin access uses a shared secret)
 
-**Important:** Metadata search is live only after the updated Worker is deployed. Download availability, subtitle listings, and media playback are not yet connected. Metadata results never imply that a title is free to download.
+**Important:** The Wikidata search endpoint and frontend integration are committed, but the latest repository changes still need to be deployed to the existing Cloudflare Worker before live search is available. Download availability, subtitle listings, and media playback are not yet connected. Metadata results never imply that a title is free to download.
 
 ## Tech stack
 
