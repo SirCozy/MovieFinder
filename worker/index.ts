@@ -80,7 +80,68 @@ function evaluateRights(evidence: Record<string, unknown>) {
   }
   return { availability_status: "free_verified", license_review_status: "approved", missing_evidence: [] as string[] };
 }
-async function searchMovies(url: URL, env: Env) {
+
+function escapeSparql(value: string): string {
+  return value.replace(/\\\\/g, "\\\\\\\\").replace(/"/g, '\\"').replace(/[\\r\\n\\t]/g, " ");
+}
+async function searchOpenCatalog(url: URL) {
+  const query = (url.searchParams.get("query") || "").trim();
+  const type = url.searchParams.get("type") === "tv" ? "tv" : "movie";
+  if (query.length < 2 || query.length > 100) return error("Query must contain 2 to 100 characters.", 422);
+  const escaped = escapeSparql(query);
+  const typeFilter = type === "movie"
+    ? "wd:Q11424"
+    : "wd:Q5398426 wd:Q15416";
+  const typeClause = type === "movie"
+    ? "?item wdt:P31/wdt:P279* wd:Q11424."
+    : "?item wdt:P31/wdt:P279* ?mediaType. VALUES ?mediaType { wd:Q5398426 wd:Q15416 }";
+  const sparql = `
+SELECT DISTINCT ?item ?itemLabel ?itemDescription ?date ?image ?imdb WHERE {
+  SERVICE wikibase:mwapi {
+    bd:serviceParam wikibase:api "EntitySearch";
+      wikibase:language "en";
+      mwapi:search "${escaped}";
+      mwapi:limit 25.
+    ?item wikibase:apiOutputItem mwapi:item.
+  }
+  ${typeClause}
+  OPTIONAL { ?item wdt:P577 ?date. }
+  OPTIONAL { ?item wdt:P18 ?image. }
+  OPTIONAL { ?item wdt:P345 ?imdb. }
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
+}
+LIMIT 25
+`;
+  const endpoint = new URL("https://query.wikidata.org/sparql");
+  endpoint.searchParams.set("query", sparql);
+  endpoint.searchParams.set("format", "json");
+  const response = await fetch(endpoint, {
+    headers: { Accept: "application/sparql-results+json", "User-Agent": "MovieFinder/0.1 (metadata discovery)" },
+  });
+  if (!response.ok) return error("Open metadata provider is temporarily unavailable.", 502);
+  const payload = await response.json() as any;
+  const rows = payload?.results?.bindings || [];
+  const results = rows.map((row: any) => {
+    const qid = String(row.item?.value || "").split("/").pop() || "";
+    const imageName = row.image?.value ? String(row.image.value).split("/").pop() : "";
+    const date = row.date?.value || "";
+    return {
+      id: qid,
+      title: row.itemLabel?.value || "Untitled",
+      overview: row.itemDescription?.value || "",
+      release_date: date ? date.slice(0, 10) : null,
+      poster_url: imageName ? "https://commons.wikimedia.org/wiki/Special:FilePath/" + encodeURIComponent(decodeURIComponent(imageName)) + "?width=500" : null,
+      imdb_id: row.imdb?.value || null,
+      source: "wikidata",
+      source_url: row.item?.value || null,
+      artwork_source: imageName ? "Wikimedia Commons (check the individual file licence before reuse)" : null,
+    };
+  });
+  return Response.json({ provider: "wikidata", media_type: type, total_results: results.length, results }, {
+    headers: { "Cache-Control": "public, max-age=120, s-maxage=300" },
+  });
+}
+\nasync function searchMovies(url: URL, env: Env) {
   const query = (url.searchParams.get("query") || "").trim();
   const page = Number(url.searchParams.get("page") || "1");
   if (!query || query.length > 120 || !Number.isInteger(page) || page < 1 || page > 500) return error("Invalid query or page.", 422);
@@ -201,7 +262,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/health" && request.method === "GET") return json({ status: "ok", service: "moviefinder-api" });
-    if (url.pathname === "/api/v1/movies/search" && request.method === "GET") return searchMovies(url, env);
+    if (url.pathname === "/api/v1/catalog/search" && request.method === "GET") return searchOpenCatalog(url);\n    if (url.pathname === "/api/v1/movies/search" && request.method === "GET") return searchMovies(url, env);
     if (url.pathname === "/api/v1/download-candidates" && request.method === "GET") return searchDownloadCandidates(url);
     if (url.pathname === "/api/v1/analytics/events" && request.method === "POST") return analytics(request, env);
     if (url.pathname === "/api/v1/admin/analytics" && request.method === "GET") {
