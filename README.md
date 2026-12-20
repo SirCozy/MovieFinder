@@ -77,8 +77,8 @@ The account ID is already configured in the deployment workflow. Once the GitHub
 After the Worker is created, add these as Worker secrets in its Settings, not as committed files:
 
 - `TMDB_API_KEY`: optional TMDB API Read Access Token. Not required for the current Wikidata-powered frontend.
-- `ADMIN_API_TOKEN`: temporary fallback secret for `/admin` until GitHub OAuth is configured. Once all GitHub OAuth settings are present, this token is no longer accepted by admin endpoints.\n- `GITHUB_OAUTH_CLIENT_ID`: GitHub OAuth App client ID (plain Worker variable).\n- `GITHUB_OAUTH_CLIENT_SECRET`: GitHub OAuth App client secret (Worker secret).\n- `ADMIN_GITHUB_USERNAME`: exact GitHub username permitted to administer MovieFinder (plain Worker variable).
-- `RATE_LIMIT_SALT`: a separate long random secret used to create one-way client fingerprints for rate limiting. If omitted, the Worker falls back to `ADMIN_API_TOKEN`; configure this separately for better privacy and stable rate-limit keys.
+- `GITHUB_OAUTH_CLIENT_ID`: GitHub OAuth App client ID (plain Worker variable).\n- `GITHUB_OAUTH_CLIENT_SECRET`: GitHub OAuth App client secret (Worker secret).\n- `ADMIN_GITHUB_USERNAME`: exact GitHub username permitted to administer MovieFinder (plain Worker variable). Admin routes fail closed if any OAuth setting is missing; there is no shared-token fallback.
+- `RATE_LIMIT_SALT`: a separate long random secret used to create one-way client fingerprints for rate limiting. If omitted, the Worker uses a non-sensitive fixed fallback; configure this separately for better privacy and stable rate-limit keys.
 - `PAYSTACK_SECRET_KEY`: Paystack secret key used only by the Worker to initialize and verify donations. Never expose it in frontend variables or GitHub source.
 - `APP_BASE_URL`: optional public app origin used for the Paystack callback (for example, the deployed MovieFinder origin). If omitted, the Worker origin is used.
 
@@ -100,7 +100,7 @@ Cloudflare's current free allowances include 100,000 Worker requests per day, 10
 
 ## Usage analytics (early foundation)
 
-The frontend sends an allow-listed set of anonymous events to the same-origin Cloudflare Worker API. The private dashboard is available at `/admin`. Temporary token authentication remains only until GitHub OAuth is configured. In OAuth mode, the Worker verifies the GitHub identity against the single configured administrator username, issues an eight-hour HttpOnly/Secure/SameSite session cookie, stores only a SHA-256 hash of the session token in D1, and rejects the legacy admin token. OAuth state is one-time and expires after ten minutes. Mutating admin requests require a same-origin `Origin` header. The dashboard shows aggregate events, anonymous session counts, daily activity, feature usage, sponsor controls, and blocked API-request summaries. Analytics become live after the Worker is deployed and its secrets are configured. The FastAPI/SQLite implementation in `backend/` remains available as a local/reference backend.
+The frontend sends an allow-listed set of anonymous events to the same-origin Cloudflare Worker API. The private dashboard is available at `/admin`. The dashboard uses GitHub OAuth only. The Worker verifies the GitHub identity against the single configured administrator username, issues an eight-hour HttpOnly/Secure/SameSite session cookie, stores only a SHA-256 hash of the session token in D1, and fails closed if OAuth configuration is missing. OAuth state is one-time and expires after ten minutes. Mutating admin requests require a same-origin `Origin` header. The dashboard shows aggregate events, anonymous session counts, daily activity, feature usage, sponsor controls, and blocked API-request summaries. Analytics become live after the Worker is deployed and its secrets are configured. The FastAPI/SQLite implementation in `backend/` remains available as a local/reference backend.
 
 ## Planned integrations
 
