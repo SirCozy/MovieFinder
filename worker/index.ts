@@ -440,6 +440,69 @@ async function rightsReviews(request: Request, env: Env) {
     .bind(source, identifier, result.license_review_status, result.availability_status, JSON.stringify(evidence)).run();
   return json({ source, identifier, ...result });
 }
+
+function safeHttpsUrl(value: unknown): string | null {
+  try {
+    const parsed = new URL(String(value || ""));
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) return null;
+    return parsed.toString();
+  } catch { return null; }
+}
+async function sponsorPlacements(request: Request, env: Env): Promise<Response> {
+  if (request.method === "GET") {
+    const rows = await env.DB.prepare(`SELECT id, placement_key, sponsor_name, label, creative_url, destination_url,
+      is_enabled, starts_at, ends_at, created_at, updated_at FROM sponsor_placements ORDER BY updated_at DESC LIMIT 100`).all();
+    return json({ placements: rows.results || [] });
+  }
+  if (request.method === "DELETE") {
+    let body: any;
+    try { body = await request.json(); } catch { return error("Invalid JSON body.", 400); }
+    const id = Number(body?.id);
+    if (!Number.isInteger(id) || id < 1) return error("A valid placement ID is required.", 422);
+    await env.DB.prepare("DELETE FROM sponsor_placements WHERE id=?").bind(id).run();
+    return json({ success: true });
+  }
+  if (request.method !== "POST") return error("Method not allowed.", 405);
+  let body: any;
+  try { body = await request.json(); } catch { return error("Invalid JSON body.", 400); }
+  const id = body?.id == null ? null : Number(body.id);
+  const key = String(body?.placement_key || "").trim().toLowerCase();
+  const name = String(body?.sponsor_name || "").trim();
+  const label = String(body?.label || "Sponsored").trim();
+  const creative = safeHttpsUrl(body?.creative_url);
+  const destination = safeHttpsUrl(body?.destination_url);
+  const starts = body?.starts_at ? String(body.starts_at).trim() : null;
+  const ends = body?.ends_at ? String(body.ends_at).trim() : null;
+  if (id !== null && (!Number.isInteger(id) || id < 1)) return error("Invalid placement ID.", 422);
+  if (!/^[a-z0-9][a-z0-9_-]{1,39}$/.test(key)) return error("Placement key must be 2–40 lowercase letters, numbers, hyphens or underscores.", 422);
+  if (name.length < 2 || name.length > 80 || label.length < 2 || label.length > 30) return error("Enter a valid sponsor name and label.", 422);
+  if (!creative || !destination) return error("Creative and destination URLs must both use HTTPS.", 422);
+  if ((starts && Number.isNaN(Date.parse(starts))) || (ends && Number.isNaN(Date.parse(ends))) ||
+      (starts && ends && Date.parse(starts) >= Date.parse(ends))) return error("Enter valid dates. The end must be after the start.", 422);
+  const enabled = body?.is_enabled === true ? 1 : 0;
+  try {
+    if (id !== null) {
+      await env.DB.prepare(`UPDATE sponsor_placements SET placement_key=?, sponsor_name=?, label=?, creative_url=?,
+        destination_url=?, is_enabled=?, starts_at=?, ends_at=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`)
+        .bind(key,name,label,creative,destination,enabled,starts,ends,id).run();
+    } else {
+      await env.DB.prepare(`INSERT INTO sponsor_placements (placement_key,sponsor_name,label,creative_url,destination_url,is_enabled,starts_at,ends_at)
+        VALUES (?,?,?,?,?,?,?,?)`).bind(key,name,label,creative,destination,enabled,starts,ends).run();
+    }
+    return json({ success: true });
+  } catch {
+    return error("Could not save placement. Check that its placement key is unique.", 409);
+  }
+}
+async function activeSponsors(env: Env): Promise<Response> {
+  const rows = await env.DB.prepare(`SELECT placement_key, sponsor_name, label, creative_url, destination_url
+    FROM sponsor_placements WHERE is_enabled=1
+    AND (starts_at IS NULL OR starts_at <= CURRENT_TIMESTAMP)
+    AND (ends_at IS NULL OR ends_at > CURRENT_TIMESTAMP)
+    ORDER BY placement_key LIMIT 20`).all();
+  return json({ placements: rows.results || [] }, 200);
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -451,6 +514,12 @@ export default {
     if (url.pathname === "/api/v1/donations/initialize" && request.method === "POST") return initializeDonation(request, env);
     if (url.pathname === "/api/v1/donations/verify" && request.method === "POST") return verifyDonation(request, env);
     if (url.pathname === "/api/v1/payments/paystack/webhook" && request.method === "POST") return paystackWebhook(request, env);
+    if (url.pathname === "/api/v1/sponsors/active" && request.method === "GET") return activeSponsors(env);
+    if (url.pathname === "/api/v1/admin/sponsors" && ["GET","POST","DELETE"].includes(request.method)) {
+      if (!env.ADMIN_API_TOKEN) return error("Admin access is not configured.", 503);
+      if (!authorized(request, env)) return error("Invalid admin token.", 401);
+      return sponsorPlacements(request, env);
+    }
     if (url.pathname === "/api/v1/admin/analytics" && request.method === "GET") {
       if (!env.ADMIN_API_TOKEN) return error("Admin access is not configured.", 503);
       if (!authorized(request, env)) return error("Invalid admin token.", 401);
