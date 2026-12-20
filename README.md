@@ -54,15 +54,18 @@ The production hosting target is Cloudflare Workers with Static Assets and D1. T
 
 The Worker implements health checks, open movie and TV metadata search through Wikidata, optional TMDB movie search (not currently used by the frontend), conservative Internet Archive candidate discovery, anonymous usage events, and protected admin analytics/rights-review endpoints. It does not expose direct movie download URLs.
 
-### Connect GitHub for deployment
+### Automatic GitHub-to-Cloudflare deployment
 
-In the Cloudflare dashboard, open **Workers & Pages**, create a Worker from GitHub, and select `SirCozy/MovieFinder`. Use the repository root as the project path and `main` as the production branch. Configure:
+The repository includes `.github/workflows/deploy-cloudflare.yml`. After the one-time secret setup below, every push to `main` runs the production build and deploys the Worker plus static assets to Cloudflare. A manual run is also available from the GitHub Actions tab.
 
-- Build command: `npm run build`
-- Deploy command: `cf deploy --prebuilt`
-- Node.js version: 22.19 or newer
+In GitHub, open **Settings → Secrets and variables → Actions → New repository secret** and add:
 
-Cloudflare Workers Builds can then build and deploy each push to `main`. The GitHub Actions workflow separately runs the Python tests and frontend/Worker build.
+- Name: `CLOUDFLARE_API_TOKEN`
+- Value: a Cloudflare API token with permission to edit Workers scripts and deploy Workers assets for this account.
+
+Create the token in Cloudflare under **My Profile → API Tokens → Create Token**. Use the **Edit Cloudflare Workers** template if it grants the required Workers Scripts edit permission; ensure the token is scoped to the account hosting MovieFinder. Do not paste the token into chat or commit it to the repository.
+
+The account ID is already configured in the deployment workflow. Once the GitHub secret exists, the next push to `main` will trigger deployment automatically. The separate `ci.yml` workflow continues to run backend tests and the frontend production build.
 
 ### Worker secrets
 
