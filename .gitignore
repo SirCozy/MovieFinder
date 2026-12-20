@@ -9,3 +9,7 @@ dist
 backend/data/
 *.sqlite
 *.sqlite3
+# Cloudflare local development and generated types
+.dev.vars*
+.wrangler/
+.cloudflare/
