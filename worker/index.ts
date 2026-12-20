@@ -151,10 +151,16 @@ async function searchCinemetaCatalog(query: string, type: "movie" | "tv"): Promi
   }
 }
 
-export function isExactTitleMatch(query: unknown, candidate: unknown): boolean {
+export function isExactTitleMatch(query: unknown, candidate: unknown, queryYear?: unknown, candidateYear?: unknown): boolean {
   const wanted = normalizeTitle(query);
   const found = normalizeTitle(candidate);
-  return wanted.length >= 2 && found === wanted;
+  if (wanted.length < 2) return false;
+  if (found === wanted) return true;
+  const candidateYearMatch = String(candidate || "").match(/\\b((?:18|19|20|21)\\d{2})\\b/);
+  const requestedYear = String(queryYear || "").match(/(?:18|19|20|21)\\d{2}/)?.[0];
+  const foundYear = String(candidateYear || candidateYearMatch?.[1] || "").match(/(?:18|19|20|21)\\d{2}/)?.[0];
+  const withoutYear = normalizeTitle(String(candidate || "").replace(/\\b(?:18|19|20|21)\\d{2}\\b/g, " "));
+  return Boolean(requestedYear && foundYear === requestedYear && withoutYear === wanted);
 }
 export function safeVideoFiles(files: unknown[]): Array<{name:string;format:string;size_bytes:number|null}> {
   const found: Array<{name:string;format:string;size_bytes:number|null}> = [];
@@ -715,17 +721,25 @@ async function searchMovies(url: URL, env: Env) {
     })),
   });
 }
-async function searchDownloadCandidates(url: URL) {
-  const query = (url.searchParams.get("query") || "").trim();
-  if (query.length < 2 || query.length > 120) return error("Query must contain 2 to 120 characters.", 422);
+function candidateVideoFiles(files: unknown[]): Array<{name:string;format:string;size_bytes:number|null;quality:string}> {
+  return safeVideoFiles(files).map(file => ({
+    ...file,
+    quality: file.name.match(/(?:2160p|4k|1080p|720p|480p|360p)/i)?.[0]?.toUpperCase() || "Unspecified",
+  })).sort((a,b) => {
+    const rank = (q:string) => ({ "4K":5, "2160P":5, "1080P":4, "720P":3, "480P":2, "360P":1 }[q] || 0);
+    return rank(b.quality)-rank(a.quality) || (b.size_bytes || 0)-(a.size_bytes || 0);
+  });
+}
+async function searchInternetArchiveCandidates(query: string, year: string) {
   const search = new URL("https://archive.org/advancedsearch.php");
-  search.searchParams.set("q", `mediatype:movies AND title:("${query.replace(/["\\]/g, " ")}")`);
+  const safeQuery = query.replace(/["\\\\]/g, " ").replace(/[():]/g, " ").trim();
+  search.searchParams.set("q", `mediatype:movies AND title:("${safeQuery}")`);
   for (const field of ["identifier", "title", "year", "licenseurl", "rights"]) search.searchParams.append("fl[]", field);
-  search.searchParams.set("rows", "12");
+  search.searchParams.set("rows", "30");
   search.searchParams.set("page", "1");
   search.searchParams.set("output", "json");
   const response = await fetch(search);
-  if (!response.ok) return error("Internet Archive returned an error.", 502);
+  if (!response.ok) throw new Error("Internet Archive returned an error.");
   const payload = await response.json() as any;
   const docs = payload?.response?.docs || [];
   const results: any[] = [];
@@ -734,29 +748,65 @@ async function searchDownloadCandidates(url: URL) {
     const identifier = String(doc.identifier || "").trim();
     if (!identifier || seen.has(identifier.toLowerCase())) continue;
     seen.add(identifier.toLowerCase());
-    // Internet Archive full-text matching is broad. Only show exact normalized title matches.
-    if (!isExactTitleMatch(query, doc.title)) continue;
+    if (!isExactTitleMatch(query, doc.title, year, doc.year)) continue;
     const license = normalizeLicense(doc.licenseurl || doc.rights);
     if (!isLicenseCandidateForTest(license)) continue;
     const metaResponse = await fetch(`https://archive.org/metadata/${encodeURIComponent(identifier)}`);
     if (!metaResponse.ok) continue;
     const metadata = await metaResponse.json() as any;
-    const files = safeVideoFiles(metadata?.files || []);
+    const files = candidateVideoFiles(metadata?.files || []);
     if (!files.length) continue;
     results.push({
-      source: "internet_archive",
-      identifier,
-      title: doc.title || identifier,
-      year: doc.year || null,
-      license_metadata: license,
-      license_review_status: "candidate_requires_human_review",
+      source: "internet_archive", identifier, title: doc.title || identifier, year: doc.year || null,
+      license_metadata: license, license_review_status: "candidate_requires_human_review",
       availability_status: "no_verified_free_source",
-      rights_note: "Repository metadata matches an allow-listed license marker. Rights ownership and license applicability still require review before this can be marked free_verified.",
-      files,
-      source_page: `https://archive.org/details/${encodeURIComponent(identifier)}`,
+      rights_note: "A matching video and license marker were found. Rights ownership and license applicability to this exact file still require review.",
+      files, source_page: `https://archive.org/details/${encodeURIComponent(identifier)}`,
     });
   }
-  return json({ source: "internet_archive", results });
+  return results;
+}
+async function searchLibraryOfCongressCandidates(query: string, year: string) {
+  const search = new URL("https://www.loc.gov/film-and-videos/");
+  search.searchParams.set("q", query);
+  search.searchParams.set("fo", "json");
+  search.searchParams.set("c", "20");
+  const response = await fetch(search, { headers: { Accept: "application/json", "User-Agent": "MovieFinder/0.1 (public collection discovery)" } });
+  if (!response.ok) throw new Error("Library of Congress returned an error.");
+  const payload = await response.json() as any;
+  const docs = Array.isArray(payload?.results) ? payload.results : [];
+  return docs.filter((doc:any) => isExactTitleMatch(query, doc.title, year, doc.date))
+    .slice(0, 8).map((doc:any) => ({
+      source: "library_of_congress",
+      identifier: String(doc.id || doc.url || ""),
+      title: String(doc.title || "Untitled collection item"),
+      year: String(doc.date || "").match(/(?:18|19|20|21)\\d{2}/)?.[0] || null,
+      license_metadata: Array.isArray(doc.rights) ? doc.rights.join("; ") : String(doc.rights || doc.rights_advisory || "Rights information not supplied in search record"),
+      license_review_status: "candidate_requires_human_review",
+      availability_status: "no_verified_free_source",
+      rights_note: "Library of Congress catalogue match. Check the item's rights advisory and individual file terms before downloading or redistributing.",
+      files: [],
+      source_page: String(doc.id || doc.url || "https://www.loc.gov/film-and-videos/"),
+    }));
+}
+async function searchDownloadCandidates(url: URL) {
+  const query = (url.searchParams.get("query") || "").trim();
+  const year = (url.searchParams.get("year") || "").trim();
+  if (query.length < 2 || query.length > 120 || (year && !/^(18|19|20|21)\\d{2}$/.test(year))) return error("Enter a valid movie title and optional four-digit release year.", 422);
+  const [archive, loc] = await Promise.allSettled([
+    searchInternetArchiveCandidates(query, year),
+    searchLibraryOfCongressCandidates(query, year),
+  ]);
+  const results = [
+    ...(archive.status === "fulfilled" ? archive.value : []),
+    ...(loc.status === "fulfilled" ? loc.value : []),
+  ];
+  const providers = [
+    ...(archive.status === "fulfilled" ? ["internet_archive"] : []),
+    ...(loc.status === "fulfilled" ? ["library_of_congress"] : []),
+  ];
+  if (!providers.length) return error("Download discovery providers are temporarily unavailable. Please try again.", 502);
+  return json({ providers, results, note: "Search matches are candidates, not permission to download. Direct download links appear only after a rights review confirms the file and license." });
 }
 async function analytics(request: Request, env: Env) {
   let payload: any;
