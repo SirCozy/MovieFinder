@@ -1,6 +1,6 @@
 # MovieFinder
 
-MovieFinder is a mobile-first movie discovery and legal offline-viewing interface. The initial MVP focuses on the user experience: title discovery, watchlists, honest source-availability states, quality-selection UI, and subtitle-language discovery.
+MovieFinder is a mobile-first movie discovery and legal offline-viewing interface. The initial MVP focuses on title discovery, watchlists, honest source-availability states, and authorized-source candidate checks. Subtitle search is intentionally paused until provider access is ready.
 
 ## Current status
 
@@ -13,7 +13,7 @@ MovieFinder is a mobile-first movie discovery and legal offline-viewing interfac
 - [ ] Verified download quality and subtitle listings
 - [x] Provider-fallback metadata search (Cinemeta primary, Wikidata fallback, TVmaze TV supplement)
 - [ ] Live authorized-source adapters and download manager
-- [ ] Live subtitle provider integration
+- [ ] Live subtitle provider integration (paused for initial launch)
 - [ ] User-file subtitle generation
 - [ ] Local media playback integration
 - [x] Anonymous usage-event collection foundation
@@ -25,7 +25,7 @@ MovieFinder is a mobile-first movie discovery and legal offline-viewing interfac
 - [x] Private analytics dashboard at `/admin` with GitHub OAuth administrator sessions (OAuth setup required)
 - [x] Persistent production database foundation (Cloudflare D1; Worker deployment still pending)\n- [ ] Authenticated admin accounts (current admin access uses a shared secret)
 
-**Important:** Recent repository changes are not considered live until their GitHub Actions deployment succeeds. Download availability, subtitle listings, and media playback are not yet connected. Metadata results never imply that a title is free to download. Paystack checkout remains disabled until `PAYSTACK_SECRET_KEY` is configured. Sponsor campaign controls are available in the private dashboard, but public ad placements are not yet rendered.
+**Important:** The production Worker and static frontend are deployed to Cloudflare. Recent repository changes are not considered live until their GitHub Actions deployment succeeds. Verified direct movie downloads, subtitle listings, and media playback are not yet connected. Metadata results never imply that a title is free to download. Paystack checkout remains disabled until `PAYSTACK_SECRET_KEY` is configured. Sponsor campaign controls are available in the private dashboard, but public ad placements are not yet rendered.
 
 ## Tech stack
 
@@ -57,7 +57,7 @@ The production hosting target is Cloudflare Workers with Static Assets and D1. T
 - D1 migrations: `migrations/0001_initial.sql` through `migrations/0004_admin_oauth_sessions.sql` (applied to the connected production D1 database)
 - Worker configuration: `cloudflare.config.ts`
 
-The Worker implements health checks, multi-provider movie and TV metadata search (Cinemeta with Wikidata fallback and TVmaze supplementation), optional TMDB movie search (not currently used by the frontend), conservative Internet Archive candidate discovery, anonymous usage events, and protected admin analytics/rights-review endpoints. Cinemeta is an upstream metadata catalogue, not a MovieFinder-owned database; provider availability and usage terms can change. Metadata and artwork do not establish download rights. It does not expose direct movie download URLs.
+The deployed Worker implements health checks, multi-provider movie and TV metadata search (Cinemeta with Wikidata fallback and TVmaze supplementation), conservative Internet Archive and Library of Congress candidate discovery, Wikimedia Commons video candidates, anonymous usage events, and protected admin analytics/rights-review endpoints. Subtitle API routes exist but are not enabled for public use until provider credentials and quota arrangements are ready. Cinemeta is an upstream metadata catalogue, not a MovieFinder-owned database; provider availability and usage terms can change. Metadata and artwork do not establish download rights. It does not expose direct movie download URLs.
 
 ### Automatic GitHub-to-Cloudflare deployment
 
