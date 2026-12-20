@@ -32,7 +32,14 @@ const LICENSE_MARKERS = [
   "creativecommons.org/licenses/by-sa/4.0",
 ];
 const VIDEO_FORMATS = new Set(["mpeg4", "h.264", "h264", "ogg video", "matroska", "quicktime"]);
-const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+const SECURITY_HEADERS = {
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+};
+const json = (data: unknown, status = 200) => Response.json(data, { status, headers: SECURITY_HEADERS });
 const error = (message: string, status: number) => json({ detail: message }, status);
 
 function safeEqual(a: string, b: string): boolean {
@@ -115,7 +122,7 @@ async function enforceApiLimit(request: Request, env: Env, bucket: string): Prom
     .bind(new URL(request.url).pathname, ipHash).run();
   return new Response(JSON.stringify({ detail: "Too many requests. Please wait and try again." }), {
     status: 429,
-    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Retry-After": String(policy.windowSeconds) },
+    headers: { "Content-Type": "application/json; charset=utf-8", ...SECURITY_HEADERS, "Retry-After": String(policy.windowSeconds) },
   });
 }
 
