@@ -40,3 +40,14 @@ class DownloadCandidate(BaseModel):
 class DownloadCandidateResponse(BaseModel):
     source: str = "internet_archive"
     results: list[DownloadCandidate] = Field(default_factory=list)
+
+
+class UsageEventRequest(BaseModel):
+    event_name: str = Field(min_length=1, max_length=40)
+    anonymous_session_id: str | None = Field(default=None, max_length=64)
+
+
+class RightsReviewRequest(BaseModel):
+    source: str = Field(min_length=1, max_length=80)
+    identifier: str = Field(min_length=1, max_length=200)
+    evidence: dict = Field(default_factory=dict)
