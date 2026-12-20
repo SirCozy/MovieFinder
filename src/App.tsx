@@ -23,8 +23,8 @@ type Movie = {
 type SearchResponse = { results: Array<{
   id: string; title: string; overview?: string; release_date?: string | null;
   genre?: string; poster_url?: string | null; artwork_source?: string | null; source_url?: string | null;
-  imdb_rating?: string | null; runtime?: string | null; director?: string | null; cast?: string[];
-}> };
+  imdb_rating?: string | null; runtime?: string | null; director?: string | null; cast?: string[]; media_type?: 'movie' | 'tv';
+}>; page?: number; total_pages?: number };
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
@@ -98,7 +98,7 @@ export default function App() {
       finally { setDetailLoading(false); }
     };
     void loadRoute();
-    const onPopState = () => { void loadRoute(); };
+    const onPopState = () => { const params = new URLSearchParams(window.location.search); setQuery(params.get('q') || ''); setPage(Math.max(1, Math.min(500, Number(params.get('page') || 1) || 1))); setMediaType(params.get('type') === 'tv' ? 'tv' : 'movie'); void loadRoute(); };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
