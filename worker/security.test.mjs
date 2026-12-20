@@ -104,12 +104,12 @@ test("rights review cannot approve without all required evidence", () => {
   assert.ok(result.missing_evidence.length > 0);
 });
 
-test("admin API rejects an incorrect token and returns defensive headers", async () => {
+test("admin API fails closed without GitHub OAuth and returns defensive headers", async () => {
   const response = await worker.fetch(
     new Request("https://example.test/api/v1/admin/security", { headers: { "X-Admin-Token": "wrong" } }),
     env({ ADMIN_API_TOKEN: "right" }),
   );
-  assert.equal(response.status, 401);
+  assert.equal(response.status, 503);
   assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff");
   assert.equal(response.headers.get("X-Frame-Options"), "DENY");
   assert.equal(response.headers.get("Cache-Control"), "no-store");
