@@ -96,7 +96,7 @@ async function searchOpenCatalog(url: URL) {
     ? "?item wdt:P31/wdt:P279* wd:Q11424."
     : "?item wdt:P31/wdt:P279* ?mediaType. VALUES ?mediaType { wd:Q5398426 wd:Q15416 }";
   const sparql = `
-SELECT DISTINCT ?item ?itemLabel ?itemDescription ?date ?image ?imdb WHERE {
+SELECT DISTINCT ?item ?itemLabel ?itemDescription ?date ?imdb WHERE {
   SERVICE wikibase:mwapi {
     bd:serviceParam wikibase:api "EntitySearch";
       wikibase:language "en";
@@ -106,7 +106,6 @@ SELECT DISTINCT ?item ?itemLabel ?itemDescription ?date ?image ?imdb WHERE {
   }
   ${typeClause}
   OPTIONAL { ?item wdt:P577 ?date. }
-  OPTIONAL { ?item wdt:P18 ?image. }
   OPTIONAL { ?item wdt:P345 ?imdb. }
   SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
 }
@@ -123,18 +122,17 @@ LIMIT 25
   const rows = payload?.results?.bindings || [];
   const results = rows.map((row: any) => {
     const qid = String(row.item?.value || "").split("/").pop() || "";
-    const imageUrl = row.image?.value ? String(row.image.value) : null;
     const date = row.date?.value || "";
     return {
       id: qid,
       title: row.itemLabel?.value || "Untitled",
       overview: row.itemDescription?.value || "",
       release_date: date ? date.slice(0, 10) : null,
-      poster_url: imageUrl,
+      poster_url: null,
       imdb_id: row.imdb?.value || null,
       source: "wikidata",
       source_url: row.item?.value || null,
-      artwork_source: imageUrl ? "Wikimedia Commons (check the individual file licence before reuse)" : null,
+      artwork_source: null,
     };
   });
   return Response.json({ provider: "wikidata", media_type: type, total_results: results.length, results }, {
