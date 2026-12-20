@@ -115,7 +115,8 @@ async function paystackVerify(reference: string, env: Env): Promise<any | null> 
 async function markDonationVerified(reference: string, transaction: any, env: Env): Promise<boolean> {
   const row = await env.DB.prepare("SELECT amount_minor, currency, payment_status FROM donations WHERE provider_reference = ?")
     .bind(reference).first<{amount_minor:number;currency:string;payment_status:string}>();
-  if (!row) return false;
+  if (!row || row.payment_status === "failed") return false;
+  if (row.payment_status === "success") return true;
   if (transaction?.status !== "success" || Number(transaction.amount) !== Number(row.amount_minor) ||
       String(transaction.currency || "").toUpperCase() !== row.currency ||
       String(transaction.reference || "") !== reference) return false;
@@ -189,8 +190,8 @@ async function paystackWebhook(request: Request, env: Env): Promise<Response> {
   if (!signature || !safeEqual(signature.toLowerCase(), expected)) return error("Invalid webhook signature.", 401);
   let event: any;
   try { event = JSON.parse(raw); } catch { return error("Invalid webhook payload.", 400); }
-  if (event?.event === "charge.success" && event?.data?.reference) {
-    const reference = String(event.data.reference);
+  if (event?.event === "charge.success" && typeof event?.data?.reference === "string" && /^mf_[a-f0-9]{32}$/.test(event.data.reference)) {
+    const reference = event.data.reference;
     const transaction = await paystackVerify(reference, env);
     if (transaction) await markDonationVerified(reference, transaction, env);
   }
