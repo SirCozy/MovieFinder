@@ -30,7 +30,8 @@ class FakeD1 {
     let values = [];
     return {
       bind(...args) { values = args; return this; },
-      async run() {\n        if (sql.includes("INSERT INTO daily_reports")) { db.dailyReports.push({ sql, values }); }
+      async run() {
+        if (sql.includes("INSERT INTO daily_reports")) { db.dailyReports.push({ sql, values }); }
         if (sql.includes("INSERT INTO api_rate_limits")) {
           const key = values[0];
           db.rateCounts.set(key, (db.rateCounts.get(key) || 0) + 1);
@@ -53,7 +54,11 @@ class FakeD1 {
         }
         return { success: true, meta: { changes: 1 } };
       },
-      async first() {\n        if (sql.includes("COUNT(*) AS total_events")) { db.reportQueryBindings.push({ sql, values }); return { total_events: 7, unique_sessions: 3 }; }\n        if (sql.includes("AS not_blocked")) { db.reportQueryBindings.push({ sql, values }); return { total: 11, not_blocked: 10, rejected: 1 }; }\n        if (sql.includes("AS blocks")) { db.reportQueryBindings.push({ sql, values }); return { blocks: 2, unique_clients: 1 }; }\n        if (sql.includes("AS count FROM analytics_filtered_events")) { db.reportQueryBindings.push({ sql, values }); return { count: 4 }; }
+      async first() {
+        if (sql.includes("COUNT(*) AS total_events")) { db.reportQueryBindings.push({ sql, values }); return { total_events: 7, unique_sessions: 3 }; }
+        if (sql.includes("AS not_blocked")) { db.reportQueryBindings.push({ sql, values }); return { total: 11, not_blocked: 10, rejected: 1 }; }
+        if (sql.includes("AS blocks")) { db.reportQueryBindings.push({ sql, values }); return { blocks: 2, unique_clients: 1 }; }
+        if (sql.includes("AS count FROM analytics_filtered_events")) { db.reportQueryBindings.push({ sql, values }); return { count: 4 }; }
         if (sql.includes("SELECT request_count FROM api_rate_limits")) {
           return { request_count: db.rateCounts.get(values[0]) || 0 };
         }
