@@ -461,7 +461,7 @@ export async function paystackWebhook(request: Request, env: Env): Promise<Respo
 function escapeSparql(value: string): string {
   return Array.from(value, ch => ch === String.fromCharCode(92) ? String.fromCharCode(92, 92) : ch === String.fromCharCode(34) ? String.fromCharCode(92, 34) : (ch === String.fromCharCode(10) || ch === String.fromCharCode(13) || ch === String.fromCharCode(9)) ? " " : ch).join("");
 }
-async function searchTMDBCatalog(query: string, type: "movie" | "tv", env: Env) {
+async function searchTMDBCatalog(query: string, type: "movie" | "tv", env: Env, page = 1) {
   if (!env.TMDB_API_KEY) return null;
   const yearMatch = query.match(/\s+((?:18|19|20)\d{2})$/);
   const cleanQuery = yearMatch ? query.slice(0, yearMatch.index).trim() : query;
@@ -471,7 +471,7 @@ async function searchTMDBCatalog(query: string, type: "movie" | "tv", env: Env) 
   if (requestedYear) endpoint.searchParams.set(type === "tv" ? "first_air_date_year" : "year", requestedYear);
   endpoint.searchParams.set("include_adult", "false");
   endpoint.searchParams.set("language", "en-US");
-  endpoint.searchParams.set("page", "1");
+  endpoint.searchParams.set("page", String(page));
   const response = await fetch(endpoint, {
     headers: { Accept: "application/json", Authorization: `Bearer ${env.TMDB_API_KEY}` },
   });
@@ -504,11 +504,45 @@ async function searchTMDBCatalog(query: string, type: "movie" | "tv", env: Env) 
   }).filter((item: any) => item.title !== "Untitled");
   return json({ provider: "tmdb", media_type: type, page: payload.page || 1, total_results: payload.total_results || 0, total_pages: payload.total_pages || 0, results });
 }
+
+async function getCatalogTitle(url: URL, env: Env): Promise<Response> {
+  const rawId = (url.searchParams.get("id") || "").trim();
+  const type = url.searchParams.get("type") === "tv" ? "tv" : "movie";
+  const match = rawId.match(/^(?:tmdb-(?:movie|tv)-)?([1-9][0-9]{0,11})$/);
+  if (!match) return error("A valid catalogue title ID is required.", 422);
+  if (!env.TMDB_API_KEY) return error("Movie metadata provider is not configured yet.", 503);
+  const id = match[1];
+  const endpoint = new URL(`https://api.themoviedb.org/3/${type}/${id}`);
+  endpoint.searchParams.set("language", "en-US");
+  endpoint.searchParams.set("append_to_response", "credits");
+  const response = await fetch(endpoint, { headers: { Accept: "application/json", Authorization: `Bearer ${env.TMDB_API_KEY}` } });
+  if (response.status === 404) return error("This title could not be found.", 404);
+  if (!response.ok) return error("Movie metadata provider returned an error.", 502);
+  const item = await response.json() as Record<string, any>;
+  const title = String(type === "tv" ? item.name || item.original_name || "" : item.title || item.original_title || "").trim();
+  if (!title) return error("This title could not be found.", 404);
+  const date = type === "tv" ? item.first_air_date : item.release_date;
+  const poster = typeof item.poster_path === "string" && item.poster_path.startsWith("/") ? `https://image.tmdb.org/t/p/w500${item.poster_path}` : null;
+  const crew = Array.isArray(item.credits?.crew) ? item.credits.crew : [];
+  const cast = Array.isArray(item.credits?.cast) ? item.credits.cast.slice(0, 8).map((person: any) => String(person.name || "")).filter(Boolean) : [];
+  const director = type === "movie" ? crew.find((person: any) => person.job === "Director")?.name || null : null;
+  const rating = Number(item.vote_average);
+  return json({
+    id: `tmdb-${type}-${id}`, title, overview: String(item.overview || ""), release_date: date || null,
+    genre: (Array.isArray(item.genres) && item.genres[0]?.name) || (type === "movie" ? "Movie" : "TV show"),
+    poster_url: poster, source_url: `https://www.themoviedb.org/${type}/${id}`,
+    imdb_rating: Number.isFinite(rating) && rating > 0 ? rating.toFixed(1) : null,
+    runtime: type === "movie" && item.runtime ? `${item.runtime} min` : type === "tv" && item.episode_run_time?.[0] ? `${item.episode_run_time[0]} min/episode` : null,
+    director, cast, artwork_source: null, media_type: type,
+  }, 200, { "Cache-Control": "public, max-age=300, s-maxage=300" });
+}
+
 async function searchOpenCatalog(url: URL, env: Env) {
   const query = (url.searchParams.get("query") || "").trim();
   const type = url.searchParams.get("type") === "tv" ? "tv" : "movie";
-  if (query.length < 2 || query.length > 100) return error("Query must contain 2 to 100 characters.", 422);
-  if (env.TMDB_API_KEY) return searchTMDBCatalog(query, type, env);
+  const page = Number(url.searchParams.get("page") || "1");
+  if (query.length < 2 || query.length > 100 || !Number.isInteger(page) || page < 1 || page > 500) return error("Query must contain 2 to 100 characters and a valid page.", 422);
+  if (env.TMDB_API_KEY) return searchTMDBCatalog(query, type, env, page);
 
   // Use Wikidata's public MediaWiki API directly. The old SPARQL MWAPI
   // service is not supported by the current Wikidata Query Service.
@@ -1275,6 +1309,7 @@ export default {
     }
     if (url.pathname === "/api/v1/artwork" && request.method === "GET") return proxyArtwork(request);
     if (url.pathname === "/api/v1/catalog/search" && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchOpenCatalog(url, env)).catch(() => error("Search provider is temporarily unavailable. Please try again.", 502));
+    if (url.pathname === "/api/v1/catalog/title" && request.method === "GET") return cacheWorkerResponse(request, 300, () => getCatalogTitle(url, env)).catch(() => error("Title details are temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/movies/search" && request.method === "GET") return searchMovies(url, env);
     if (url.pathname === "/api/v1/download-candidates" && request.method === "GET") return searchDownloadCandidates(url, env);
     if (url.pathname === "/api/v1/subtitles/search" && request.method === "GET") return searchOpenSubtitles(url, env);
