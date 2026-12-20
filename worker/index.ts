@@ -82,7 +82,7 @@ function evaluateRights(evidence: Record<string, unknown>) {
 }
 
 function escapeSparql(value: string): string {
-  return value.replace(/\\\\/g, "\\\\\\\\").replace(/"/g, '\\"').replace(/[\\r\\n\\t]/g, " ");
+  return Array.from(value, ch => ch === String.fromCharCode(92) ? String.fromCharCode(92, 92) : ch === String.fromCharCode(34) ? String.fromCharCode(92, 34) : (ch === String.fromCharCode(10) || ch === String.fromCharCode(13) || ch === String.fromCharCode(9)) ? " " : ch).join("");
 }
 async function searchOpenCatalog(url: URL) {
   const query = (url.searchParams.get("query") || "").trim();
@@ -123,18 +123,18 @@ LIMIT 25
   const rows = payload?.results?.bindings || [];
   const results = rows.map((row: any) => {
     const qid = String(row.item?.value || "").split("/").pop() || "";
-    const imageName = row.image?.value ? String(row.image.value).split("/").pop() : "";
+    const imageUrl = row.image?.value ? String(row.image.value) : null;
     const date = row.date?.value || "";
     return {
       id: qid,
       title: row.itemLabel?.value || "Untitled",
       overview: row.itemDescription?.value || "",
       release_date: date ? date.slice(0, 10) : null,
-      poster_url: imageName ? "https://commons.wikimedia.org/wiki/Special:FilePath/" + encodeURIComponent(decodeURIComponent(imageName)) + "?width=500" : null,
+      poster_url: imageUrl,
       imdb_id: row.imdb?.value || null,
       source: "wikidata",
       source_url: row.item?.value || null,
-      artwork_source: imageName ? "Wikimedia Commons (check the individual file licence before reuse)" : null,
+      artwork_source: imageUrl ? "Wikimedia Commons (check the individual file licence before reuse)" : null,
     };
   });
   return Response.json({ provider: "wikidata", media_type: type, total_results: results.length, results }, {
