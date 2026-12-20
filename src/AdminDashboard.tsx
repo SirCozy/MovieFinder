@@ -13,9 +13,7 @@ type Analytics = {
 };
 
 export default function AdminDashboard() {
-  const [authMode, setAuthMode] = useState<"loading"|"github"|"token">("loading");
-  const [token, setToken] = useState(() => sessionStorage.getItem("mf_admin_token") || "");
-  const [draft, setDraft] = useState(token);
+  const [authMode, setAuthMode] = useState<"loading"|"github"|"unconfigured">("loading");
   const [data, setData] = useState<Analytics | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -25,53 +23,36 @@ export default function AdminDashboard() {
   const [sponsorMessage, setSponsorMessage] = useState("");
   const [sponsorDraft, setSponsorDraft] = useState({ placement_key:"home-feed", sponsor_name:"", creative_url:"", destination_url:"", starts_at:"", ends_at:"" });
 
-  async function loadAnalytics(secret = token, useSession = authMode === "github") {
-    if (!secret.trim() && !useSession) {
-      setError("Enter the admin token configured on the backend.");
-      return;
-    }
-    setLoading(true);
-    setError("");
+  async function loadAnalytics() {
+    setLoading(true); setError("");
     try {
-      const response = await fetch(`${API_BASE}/api/v1/admin/analytics`, {
-        headers: secret ? { "X-Admin-Token": secret } : {},
-      });
+      const response = await fetch(`${API_BASE}/api/v1/admin/analytics`);
       if (!response.ok) {
-        if (response.status === 401) throw new Error("That admin token was rejected.");
-        if (response.status === 503) throw new Error("Admin access is not configured on the backend.");
+        if (response.status === 401) throw new Error("Your administrator session has expired. Sign in again.");
+        if (response.status === 503) throw new Error("GitHub administrator access is not configured.");
         throw new Error(`Analytics request failed (${response.status}). Check the API URL and backend.`);
       }
-      const result = await response.json() as Analytics;
-      setData(result);
-      const authHeaders: Record<string, string> = secret ? { "X-Admin-Token": secret } : {};
-      const sponsorResponse = await fetch(`${API_BASE}/api/v1/admin/sponsors`, { headers: authHeaders });
+      setData(await response.json() as Analytics);
+      const sponsorResponse = await fetch(`${API_BASE}/api/v1/admin/sponsors`);
       if (!sponsorResponse.ok) throw new Error("Analytics loaded, but sponsor management could not be opened.");
       const sponsorData = await sponsorResponse.json() as { placements:Sponsor[] };
       setSponsors(sponsorData.placements || []);
-      const securityResponse = await fetch(`${API_BASE}/api/v1/admin/security`, { headers: authHeaders });
+      const securityResponse = await fetch(`${API_BASE}/api/v1/admin/security`);
       if (!securityResponse.ok) throw new Error("Usage and sponsor data loaded, but security monitoring could not be opened.");
       setSecurity(await securityResponse.json() as Security);
-      if (secret) { setToken(secret); sessionStorage.setItem("mf_admin_token", secret); }
-    } catch (err) {
-      setData(null);
-      setError(err instanceof Error ? err.message : "Could not load analytics.");
-    } finally {
-      setLoading(false);
-    }
+    } catch (err) { setData(null); setError(err instanceof Error ? err.message : "Could not load analytics."); }
+    finally { setLoading(false); }
   }
 
 
   useEffect(() => {
     let active = true;
-    fetch(`${API_BASE}/api/v1/admin/auth/status`).then(response => response.json()).then(async (status: {mode?:"github"|"token";authenticated?:boolean}) => {
+    fetch(`${API_BASE}/api/v1/admin/auth/status`).then(response => response.json()).then(async (status: {mode?:"github"|"unconfigured";authenticated?:boolean}) => {
       if (!active) return;
-      const mode = status.mode === "github" ? "github" : "token";
+      const mode = status.mode === "github" ? "github" : "unconfigured";
       setAuthMode(mode);
-      if (mode === "github") {
-        sessionStorage.removeItem("mf_admin_token");
-        if (status.authenticated) await loadAnalytics("", true);
-      }
-    }).catch(() => { if (active) setAuthMode("token"); });
+      if (mode === "github" && status.authenticated) await loadAnalytics();
+    }).catch(() => { if (active) setAuthMode("unconfigured"); });
     return () => { active = false; };
   }, []);
 
@@ -83,11 +64,11 @@ export default function AdminDashboard() {
   async function saveSponsor(event: React.FormEvent) {
     event.preventDefault(); setSponsorBusy(true); setSponsorMessage("");
     try {
-      const response = await fetch(`${API_BASE}/api/v1/admin/sponsors`, { method:"POST", headers:{"Content-Type":"application/json",...(token ? {"X-Admin-Token":token} : {})}, body:JSON.stringify({...sponsorDraft,is_enabled:false,starts_at:sponsorDraft.starts_at || null,ends_at:sponsorDraft.ends_at || null}) });
+      const response = await fetch(`${API_BASE}/api/v1/admin/sponsors`, { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({...sponsorDraft,is_enabled:false,starts_at:sponsorDraft.starts_at || null,ends_at:sponsorDraft.ends_at || null}) });
       const result = await response.json() as {detail?:string}; if (!response.ok) throw new Error(result.detail || "Could not save sponsor.");
       setSponsorMessage("Saved as disabled. Enable it when ready.");
       setSponsorDraft({placement_key:"home-feed",sponsor_name:"",creative_url:"",destination_url:"",starts_at:"",ends_at:""});
-      const refreshed=await fetch(`${API_BASE}/api/v1/admin/sponsors`,{headers:token?{"X-Admin-Token":token}:{}});
+      const refreshed=await fetch(`${API_BASE}/api/v1/admin/sponsors`,{});
       const data=await refreshed.json() as {placements:Sponsor[]}; setSponsors(data.placements || []);
     } catch(err) { setSponsorMessage(err instanceof Error ? err.message : "Could not save sponsor."); }
     finally { setSponsorBusy(false); }
@@ -95,7 +76,7 @@ export default function AdminDashboard() {
   async function changeSponsor(sponsor:Sponsor, enabled:boolean) {
     setSponsorBusy(true); setSponsorMessage("");
     try {
-      const response=await fetch(`${API_BASE}/api/v1/admin/sponsors`,{method:"POST",headers:{"Content-Type":"application/json",...(token?{"X-Admin-Token":token}:{})},body:JSON.stringify({...sponsor,is_enabled:enabled})});
+      const response=await fetch(`${API_BASE}/api/v1/admin/sponsors`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...sponsor,is_enabled:enabled})});
       const result=await response.json() as {detail?:string}; if(!response.ok) throw new Error(result.detail || "Could not update sponsor.");
       setSponsors(current=>current.map(item=>item.id===sponsor.id?{...item,is_enabled:enabled?1:0}:item));
     } catch(err) { setSponsorMessage(err instanceof Error?err.message:"Could not update sponsor."); }
@@ -105,7 +86,7 @@ export default function AdminDashboard() {
     if(!window.confirm("Delete this sponsor placement?")) return;
     setSponsorBusy(true); setSponsorMessage("");
     try {
-      const response=await fetch(`${API_BASE}/api/v1/admin/sponsors`,{method:"DELETE",headers:{"Content-Type":"application/json",...(token?{"X-Admin-Token":token}:{})},body:JSON.stringify({id})});
+      const response=await fetch(`${API_BASE}/api/v1/admin/sponsors`,{method:"DELETE",headers:{"Content-Type":"application/json",},body:JSON.stringify({id})});
       if(!response.ok) throw new Error("Could not delete sponsor.");
       setSponsors(current=>current.filter(item=>item.id!==id));
     } catch(err) { setSponsorMessage(err instanceof Error?err.message:"Could not delete sponsor."); }
@@ -124,7 +105,7 @@ export default function AdminDashboard() {
     <main className="admin-main">
       <div className="admin-title">
         <div><small>CONTROL ROOM</small><h1>Usage overview</h1><p>Understand usage and voluntary support for MovieFinder.</p></div>
-        <button className="admin-refresh" onClick={() => loadAnalytics()} disabled={loading || (!token && authMode !== "github")}><RefreshCw size={16}/> Refresh</button>
+        <button className="admin-refresh" onClick={() => loadAnalytics()} disabled={loading || authMode !== "github"}><RefreshCw size={16}/> Refresh</button>
       </div>
       {!data && <section className="admin-login">
         <KeyRound size={22}/>
@@ -132,13 +113,7 @@ export default function AdminDashboard() {
         {authMode === "loading" ? <p>Checking administrator sign-in…</p> : authMode === "github" ? <>
           <p>Sign in with the authorized GitHub account. Only the configured GitHub username can access this dashboard.</p>
           <a className="admin-refresh" href={`${API_BASE}/api/v1/admin/auth/login`}>Continue with GitHub</a>
-        </> : <>
-          <p>Temporary administrator access. Enter the backend token while GitHub sign-in is being configured.</p>
-          <form onSubmit={e => {e.preventDefault(); void loadAnalytics(draft, false);}}>
-            <input type="password" value={draft} onChange={e => setDraft(e.target.value)} placeholder="Admin token" autoComplete="current-password"/>
-            <button disabled={loading}>{loading ? "Connecting…" : "Open dashboard"}</button>
-          </form>
-        </>}
+        </> : <p>GitHub administrator access is not configured. The admin dashboard is locked until OAuth settings are restored.</p> }
         {error && <p className="admin-error">{error}</p>}
       </section>}
       {data && <>
