@@ -1223,6 +1223,37 @@ async function adminFeedback(env: Env): Promise<Response> {
   return json(rows.results || []);
 }
 
+
+async function captureDailyReport(env: Env, reportDate: string): Promise<void> {
+  const [usage, eventRows, traffic, security, filtered] = await Promise.all([
+    env.DB.prepare("SELECT COUNT(*) AS total_events, COUNT(DISTINCT anonymous_session_id) AS unique_sessions FROM usage_events WHERE date(created_at)=?")
+      .bind(reportDate).first<{total_events:number;unique_sessions:number}>(),
+    env.DB.prepare("SELECT event_name, COUNT(*) AS count FROM usage_events WHERE date(created_at)=? GROUP BY event_name ORDER BY count DESC")
+      .bind(reportDate).all<{event_name:string;count:number}>(),
+    env.DB.prepare("SELECT COALESCE(SUM(total_requests),0) AS total, COALESCE(SUM(allowed_requests),0) AS not_blocked, COALESCE(SUM(blocked_requests),0) AS rejected FROM api_traffic_hourly WHERE date(hour_bucket)=?")
+      .bind(reportDate).first<{total:number;not_blocked:number;rejected:number}>(),
+    env.DB.prepare("SELECT COUNT(*) AS blocks, COUNT(DISTINCT ip_hash) AS unique_clients FROM security_events WHERE date(created_at)=? AND event_type='rate_limit_blocked'")
+      .bind(reportDate).first<{blocks:number;unique_clients:number}>(),
+    env.DB.prepare("SELECT COALESCE(SUM(event_count),0) AS count FROM analytics_filtered_events WHERE date(hour_bucket)=?")
+      .bind(reportDate).first<{count:number}>(),
+  ]);
+  await env.DB.prepare(`INSERT INTO daily_reports
+    (report_date,total_events,unique_sessions,api_total,api_not_blocked,api_rejected,rate_limit_blocks,unique_blocked_clients,filtered_automated_events,event_breakdown_json)
+    VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(report_date) DO NOTHING`)
+    .bind(reportDate,Number(usage?.total_events||0),Number(usage?.unique_sessions||0),
+      Number(traffic?.total||0),Number(traffic?.not_blocked||0),Number(traffic?.rejected||0),
+      Number(security?.blocks||0),Number(security?.unique_clients||0),Number(filtered?.count||0),
+      JSON.stringify(eventRows.results||[])).run();
+}
+async function adminReports(env: Env): Promise<Response> {
+  const [lifetime,reports]=await Promise.all([
+    env.DB.prepare("SELECT COUNT(*) AS total_events, COUNT(DISTINCT anonymous_session_id) AS unique_sessions FROM usage_events")
+      .first<{total_events:number;unique_sessions:number}>(),
+    env.DB.prepare("SELECT report_date,total_events,unique_sessions,api_total,api_not_blocked,api_rejected,rate_limit_blocks,unique_blocked_clients,filtered_automated_events,event_breakdown_json,created_at FROM daily_reports ORDER BY report_date DESC LIMIT 365").all(),
+  ]);
+  return json({lifetime:{total_events:Number(lifetime?.total_events||0),unique_sessions:Number(lifetime?.unique_sessions||0)},daily_reports:reports.results||[]});
+}
+
 async function adminAnalytics(env: Env) {
   const [total, sessions, events, days, donations] = await Promise.all([
     env.DB.prepare("SELECT COUNT(*) AS count FROM usage_events").first<{count:number}>(),
@@ -1365,7 +1396,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
     if (url.pathname === "/api/v1/admin/auth/callback" && request.method === "GET") return finishGitHubLogin(request, env);
     if (url.pathname === "/api/v1/admin/auth/logout" && request.method === "POST") return endAdminSession(request, env);
     const adminRoute = url.pathname === "/api/v1/admin/sponsors" || url.pathname === "/api/v1/admin/security" ||
-      url.pathname === "/api/v1/admin/analytics" || url.pathname === "/api/v1/admin/rights-reviews" ||
+      url.pathname === "/api/v1/admin/analytics" || url.pathname === "/api/v1/admin/reports" || url.pathname === "/api/v1/admin/rights-reviews" ||
       url.pathname === "/api/v1/admin/feedback";
     if (adminRoute) {
       if (oauthEnabled(env) && ["POST","DELETE","PUT","PATCH"].includes(request.method) && !validAdminOrigin(request, env)) return error("Invalid request origin.", 403);
@@ -1374,6 +1405,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (url.pathname === "/api/v1/admin/sponsors" && ["GET","POST","DELETE"].includes(request.method)) return sponsorPlacements(request, env);
       if (url.pathname === "/api/v1/admin/security" && request.method === "GET") return adminSecurity(env);
       if (url.pathname === "/api/v1/admin/analytics" && request.method === "GET") return adminAnalytics(env);
+      if (url.pathname === "/api/v1/admin/reports" && request.method === "GET") return adminReports(env);
       if (url.pathname === "/api/v1/admin/feedback" && request.method === "GET") return adminFeedback(env);
       if (url.pathname === "/api/v1/admin/rights-reviews" && ["GET","POST"].includes(request.method)) return rightsReviews(request, env);
       return error("Method not allowed.", 405);
@@ -1383,6 +1415,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 }
 
 export default {
+  async scheduled(_controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
+    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0,10);
+    await captureDailyReport(env, yesterday);
+  },
   async fetch(request: Request, env: Env): Promise<Response> {
     const response = await handleWorkerRequest(request, env);
     const path = new URL(request.url).pathname;
