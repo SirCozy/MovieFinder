@@ -28,3 +28,9 @@ CREATE TABLE IF NOT EXISTS sponsor_placements (
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_sponsor_placements_enabled ON sponsor_placements(is_enabled);
+
+CREATE TABLE IF NOT EXISTS donation_rate_limits (
+  ip_hash TEXT PRIMARY KEY,
+  window_started_at TEXT NOT NULL,
+  request_count INTEGER NOT NULL DEFAULT 0 CHECK (request_count >= 0)
+);
