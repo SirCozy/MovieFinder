@@ -17,6 +17,7 @@ interface Env {
   DB: D1Database;
   TMDB_API_KEY?: string;
   ADMIN_API_TOKEN?: string;
+  RATE_LIMIT_SALT?: string;
   PAYSTACK_SECRET_KEY?: string;
   APP_BASE_URL?: string;
 }
@@ -98,7 +99,9 @@ async function enforceApiLimit(request: Request, env: Env, bucket: string): Prom
   const policy = API_LIMITS[bucket];
   if (!policy) return null;
   const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-  const key = await sha256(`${ip}:${bucket}`);
+  const pepper = env.RATE_LIMIT_SALT || env.ADMIN_API_TOKEN || "moviefinder-rate-limit-v1";
+  const ipHash = await sha256(`${pepper}:${ip}`);
+  const key = await sha256(`${ipHash}:${bucket}`);
   await env.DB.prepare(`INSERT INTO api_rate_limits (bucket_key, window_started_at, request_count)
     VALUES (?, unixepoch(), 1)
     ON CONFLICT(bucket_key) DO UPDATE SET
@@ -109,7 +112,7 @@ async function enforceApiLimit(request: Request, env: Env, bucket: string): Prom
     .bind(key).first<{request_count:number}>();
   if (Number(row?.request_count || 0) <= policy.limit) return null;
   await env.DB.prepare("INSERT INTO security_events (event_type, endpoint, ip_hash) VALUES ('rate_limit_blocked', ?, ?)")
-    .bind(new URL(request.url).pathname, key).run();
+    .bind(new URL(request.url).pathname, ipHash).run();
   return new Response(JSON.stringify({ detail: "Too many requests. Please wait and try again." }), {
     status: 429,
     headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Retry-After": String(policy.windowSeconds) },
@@ -143,18 +146,6 @@ async function sha256(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
-async function rateLimitDonation(request: Request, env: Env): Promise<boolean> {
-  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-  const key = await sha256(ip);
-  await env.DB.prepare(`INSERT INTO donation_rate_limits (ip_hash, window_started_at, request_count)
-    VALUES (?, datetime('now'), 1)
-    ON CONFLICT(ip_hash) DO UPDATE SET
-      request_count = CASE WHEN window_started_at <= datetime('now', '-1 hour') THEN 1 ELSE request_count + 1 END,
-      window_started_at = CASE WHEN window_started_at <= datetime('now', '-1 hour') THEN datetime('now') ELSE window_started_at END`)
-    .bind(key).run();
-  const row = await env.DB.prepare("SELECT request_count FROM donation_rate_limits WHERE ip_hash = ?").bind(key).first<{request_count:number}>();
-  return Number(row?.request_count || 0) <= 5;
-}
 async function paystackVerify(reference: string, env: Env): Promise<any | null> {
   const response = await fetch(`${PAYSTACK_API}/transaction/verify/${encodeURIComponent(reference)}`, {
     headers: { Authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}`, Accept: "application/json" },
@@ -179,7 +170,6 @@ async function markDonationVerified(reference: string, transaction: any, env: En
 }
 async function initializeDonation(request: Request, env: Env): Promise<Response> {
   if (!env.PAYSTACK_SECRET_KEY) return error("Donations are not enabled yet. Please try again later.", 503);
-  if (!await rateLimitDonation(request, env)) return error("Too many donation attempts. Please try again later.", 429);
   let body: any;
   try { body = await request.json(); } catch { return error("Invalid JSON body.", 400); }
   const email = String(body?.email || "").trim().toLowerCase();
