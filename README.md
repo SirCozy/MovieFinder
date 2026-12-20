@@ -18,7 +18,7 @@ MovieFinder is a mobile-first movie discovery and legal offline-viewing interfac
 - [ ] Local media playback integration
 - [x] Anonymous usage-event collection foundation
 - [x] Private analytics dashboard at `/admin` (requires deployed/configured backend)
-- [ ] Persistent production database and authenticated admin accounts
+- [x] Persistent production database foundation (Cloudflare D1; Worker deployment still pending)\n- [ ] Authenticated admin accounts (current admin access uses a shared secret)
 
 **Important:** The current catalogue and source statuses are demonstration data. No live movie-source, download, or subtitle-provider integration is connected yet. A `free` sample status is not a real download entitlement and the demo download action intentionally does not fetch a file.
 
@@ -79,7 +79,7 @@ Cloudflare's current free allowances include 100,000 Worker requests per day, 10
 
 ## Usage analytics (early foundation)
 
-The frontend sends an allow-listed set of anonymous events to the FastAPI backend. Configure `VITE_API_BASE_URL` in the frontend environment to point to the deployed backend. The private dashboard is available at `/admin`; it requires the backend `ADMIN_API_TOKEN` and never embeds that secret in the public app bundle. The dashboard shows aggregate events, anonymous session counts, daily activity, and feature usage. Analytics are not operational until the backend is deployed and configured with persistent storage. Read `backend/README.md` for SQLite storage, privacy boundaries, and deployment notes.
+The frontend sends an allow-listed set of anonymous events to the same-origin Cloudflare Worker API. The private dashboard is available at `/admin`; it requires the Worker secret `ADMIN_API_TOKEN` and never embeds that secret in the public app bundle. The dashboard shows aggregate events, anonymous session counts, daily activity, and feature usage. Analytics become live after the Worker is deployed and its secrets are configured. The FastAPI/SQLite implementation in `backend/` remains available as a local/reference backend.
 
 ## Planned integrations
 
