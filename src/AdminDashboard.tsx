@@ -43,7 +43,7 @@ export default function AdminDashboard() {
       }
       const result = await response.json() as Analytics;
       setData(result);
-      const authHeaders = secret ? { "X-Admin-Token": secret } : {};
+      const authHeaders: Record<string, string> = secret ? { "X-Admin-Token": secret } : {};
       const sponsorResponse = await fetch(`${API_BASE}/api/v1/admin/sponsors`, { headers: authHeaders });
       if (!sponsorResponse.ok) throw new Error("Analytics loaded, but sponsor management could not be opened.");
       const sponsorData = await sponsorResponse.json() as { placements:Sponsor[] };
