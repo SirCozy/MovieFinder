@@ -2,18 +2,23 @@
 import json
 import os
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 DB_PATH = os.getenv("MOVIEFINDER_DB_PATH", "./data/moviefinder.db")
 
 
-def _connect() -> sqlite3.Connection:
+@contextmanager
+def _connect():
     path = Path(DB_PATH)
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, timeout=10)
     connection.row_factory = sqlite3.Row
-    return connection
+    try:
+        yield connection
+    finally:
+        connection.close()
 
 
 def initialize_database() -> None:
