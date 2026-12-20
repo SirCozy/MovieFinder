@@ -1293,7 +1293,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/health" && request.method === "GET") return json({ status: "ok", service: "moviefinder-api" });
-    const rateBucket = url.pathname === "/api/v1/catalog/search" || url.pathname === "/api/v1/movies/search" ? "catalog"
+    const rateBucket = url.pathname === "/api/v1/catalog/search" || url.pathname === "/api/v1/catalog/title" || url.pathname === "/api/v1/movies/search" ? "catalog"
       : url.pathname === "/api/v1/download-candidates" ? "downloads"
       : url.pathname === "/api/v1/subtitles/search" ? "downloads"
       : url.pathname === "/api/v1/subtitles/download" ? "downloads"
