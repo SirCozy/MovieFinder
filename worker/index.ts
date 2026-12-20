@@ -119,7 +119,11 @@ export function mapCinemetaMeta(meta: any, type: "movie" | "tv") {
     overview: String(meta?.description || ""),
     release_date: year ? `${year}-01-01` : null,
     genre: genres.slice(0, 3).join(", "),
-    poster_url: typeof meta?.poster === "string" && meta.poster.startsWith("https://") ? meta.poster : null,
+    // Cinemeta can return a valid title without an artwork URL. Metahub
+    // exposes poster artwork by IMDb ID, so use it as a deterministic fallback.
+    poster_url: typeof meta?.poster === "string" && isAllowedArtworkUrl(meta.poster)
+      ? meta.poster
+      : `https://images.metahub.space/poster/medium/${imdbId}/img`,
     source: "cinemeta",
     source_url: `https://www.imdb.com/title/${imdbId}/`,
     artwork_source: null,
