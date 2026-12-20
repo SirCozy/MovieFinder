@@ -323,6 +323,41 @@ test("video file filtering accepts Wikimedia Commons WebM and Ogg video files", 
 });
 
 
+test("Library of Congress film API returns candidates and reports a healthy provider", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.hostname === "archive.org") return new Response(JSON.stringify({ response: { docs: [] } }), { status: 200 });
+    if (url.hostname === "commons.wikimedia.org") return new Response(JSON.stringify({ query: { pages: [] } }), { status: 200 });
+    if (url.hostname === "www.loc.gov") {
+      assert.equal(url.pathname, "/film-and-videos/");
+      assert.equal(url.searchParams.get("fo"), "json");
+      assert.equal(url.searchParams.get("at"), "results");
+      return new Response(JSON.stringify({ results: [{
+        id: "https://www.loc.gov/item/2017600001/",
+        title: "The Test Film",
+        date: "1940",
+        rights: "Rights advisory: no known restrictions.",
+      }] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    throw new Error("Unexpected provider URL: " + url.href);
+  };
+  try {
+    const response = await worker.fetch(
+      new Request("https://example.test/api/v1/download-candidates?query=The%20Test%20Film&year=1940"),
+      env(),
+    );
+    const payload = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(payload.provider_status.library_of_congress, "available");
+    assert.equal(payload.provider_errors.library_of_congress, null);
+    const candidate = payload.results.find(item => item.source === "library_of_congress");
+    assert.ok(candidate);
+    assert.equal(candidate.year, "1940");
+    assert.equal(candidate.files.length, 0);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("Wikimedia Commons returns exact-year video candidates without granting unreviewed downloads", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input) => {
