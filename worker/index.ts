@@ -833,7 +833,7 @@ async function searchWikimediaCommonsCandidates(query: string, year: string, env
     const pageTitle = String(page?.title || "");
     const fileName = pageTitle.replace(/^File:/i, "");
     const baseName = fileName.replace(/\.[^.]+$/, "");
-    const candidateYear = baseName.match(/(?:18|19|20|21)\\d{2}/)?.[0] || "";
+    const candidateYear = baseName.match(/(?:18|19|20|21)\d{2}/)?.[0] || "";
     const titleMatches = isExactTitleMatch(query, baseName, year)
       || (!year && Boolean(candidateYear) && isExactTitleMatch(query, baseName, candidateYear, candidateYear));
     if (!pageTitle || !titleMatches) continue;
