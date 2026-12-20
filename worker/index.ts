@@ -175,7 +175,6 @@ async function searchOpenCatalog(url: URL) {
       overview: item.description || "",
       release_date: typeof releaseValue === "string" ? releaseValue.replace(/^\+/, "").slice(0, 10) : null,
       genre: genres.slice(0, 3).join(", "),
-      poster_url: null,
       imdb_id: typeof imdbValue === "string" ? imdbValue : null,
       poster_url: (() => {
         const imageClaim = Array.isArray(claims.P18) ? claims.P18[0] : null;
@@ -191,7 +190,7 @@ async function searchOpenCatalog(url: URL) {
         const imageClaim = Array.isArray(claims.P18) ? claims.P18[0] : null;
         const filename = imageClaim?.mainsnak?.datavalue?.value;
         return typeof filename === "string" && filename.trim()
-          ? `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(filename)}`
+          ? `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(filename.replace(/ /g, "_"))}`
           : null;
       })(),
     }];
