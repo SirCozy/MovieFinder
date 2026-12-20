@@ -5,7 +5,12 @@ const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 type RightsReview = { source:string; identifier:string; review_status:string; availability_status:string; created_at:string };
 type Feedback = { id:number; category:string; message:string; contact_email:string|null; status:string; created_at:string };
 type Sponsor = { id:number; placement_key:string; sponsor_name:string; label:string; creative_url:string; destination_url:string; is_enabled:number; starts_at:string|null; ends_at:string|null };
-type Security = { window:string; blocked_requests:number; unique_clients:number; by_endpoint:{endpoint:string;attempts:number;last_seen:string}[] };
+type Security = {
+  window:string; blocked_requests:number; unique_clients:number;
+  by_endpoint:{endpoint:string;attempts:number;last_seen:string}[];
+  traffic:{total_requests:number;allowed_requests:number;blocked_requests:number};
+  filtered_analytics:{client_type:string;count:number}[];
+};
 type Analytics = {
   total_events: number;
   unique_anonymous_sessions: number;
@@ -162,13 +167,21 @@ export default function AdminDashboard() {
           <article><Heart/><span>Verified support (NGN)</span><strong>₦{(data.donations?.total_ngn || 0).toLocaleString("en-NG")}</strong><small>{data.donations?.successful_count || 0} successful · {data.donations?.pending_count || 0} pending</small></article>
         </section>
         <section className="admin-panel security-panel">
-          <div className="admin-panel-title"><div><ShieldAlert/><h2>API security monitor</h2></div><small>LAST 24 HOURS</small></div>
+          <div className="admin-panel-title"><div><ShieldAlert/><h2>API protection · rate-limit blocks</h2></div><small>LAST 24 HOURS</small></div>
           <div className="security-summary">
-            <article><span>Blocked requests</span><strong>{security?.blocked_requests.toLocaleString() || "0"}</strong></article>
-            <article><span>Unique client hashes</span><strong>{security?.unique_clients.toLocaleString() || "0"}</strong></article>
+            <article><span>Rate-limit blocks</span><strong>{security?.blocked_requests.toLocaleString() || "0"}</strong></article>
+            <article><span>Unique hashed clients blocked</span><strong>{security?.unique_clients.toLocaleString() || "0"}</strong></article>
           </div>
           {security?.by_endpoint.length ? <div className="security-events">{security.by_endpoint.map(item=><div key={item.endpoint}><b>{item.endpoint}</b><span>{item.attempts} blocked · last {new Date(item.last_seen + "Z").toLocaleString()}</span></div>)}</div> : <p className="admin-empty">No rate-limit blocks recorded in the last 24 hours. This is normal when traffic stays within limits.</p>}
-          <p className="admin-empty">Client identifiers are one-way hashes. This monitor records blocked bursts, not browsing history or individual search terms.</p>
+          <p className="admin-empty">This card counts requests rejected by rate limits only. Hashed client counts refer only to clients that triggered a rate-limit block, not all visitors.</p>
+          <div className="admin-panel-title"><div><Activity/><h2>API traffic</h2></div><small>LAST 24 HOURS</small></div>
+          <div className="security-summary">
+            <article><span>Total API requests</span><strong>{security?.traffic.total_requests.toLocaleString() || "0"}</strong></article>
+            <article><span>Not blocked</span><strong>{security?.traffic.allowed_requests.toLocaleString() || "0"}</strong></article>
+            <article><span>Rejected (401 / 403 / 429)</span><strong>{security?.traffic.blocked_requests.toLocaleString() || "0"}</strong></article>
+          </div>
+          <p className="admin-empty">Traffic counts cover Worker API routes. “Not blocked” means the request was not rejected with an authentication, origin, or rate-limit status; it does not guarantee a successful operation.</p>
+          <p className="admin-empty">Automated analytics events filtered in the last 24 hours: {(security?.filtered_analytics || []).reduce((sum,item)=>sum+item.count,0).toLocaleString()} {security?.filtered_analytics.map(item=>`· ${item.client_type.replace(/_/g," ")}: ${item.count.toLocaleString()}`).join(" ")}</p>
         </section>
         <section className="admin-panels">
           <article className="admin-panel">
