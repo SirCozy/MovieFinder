@@ -19,6 +19,9 @@ class FakeD1 {
     this.securityEvents = [];
     this.writes = [];
     this.feedback = [];
+    this.usageEvents = [];
+    this.filteredEvents = [];
+    this.traffic = [];
   }
   prepare(sql) {
     const db = this;
@@ -33,6 +36,12 @@ class FakeD1 {
           db.securityEvents.push(values);
         } else if (sql.includes("INSERT INTO beta_feedback")) {
           db.feedback.push(values);
+        } else if (sql.includes("INSERT INTO usage_events")) {
+          db.usageEvents.push(values);
+        } else if (sql.includes("INSERT INTO analytics_filtered_events")) {
+          db.filteredEvents.push(values);
+        } else if (sql.includes("INSERT INTO api_traffic_hourly")) {
+          db.traffic.push(values);
         } else if (sql.includes("UPDATE donations")) {
           db.writes.push({ sql, values });
           if (db.donation && values.includes(db.donation.reference)) {
@@ -334,7 +343,8 @@ test("analytics filters known link-preview bots without counting them as session
   }), { DB: db });
   assert.equal(response.status, 202);
   assert.equal((await response.json()).status, "ignored");
-  assert.equal(db.writes.some(item => item.sql.includes("usage_events")), false);
+  assert.equal(db.usageEvents.length, 0);
+  assert.equal(db.filteredEvents.length, 1);
 });
 
 test("payment verification rejects mismatched amount and does not mark donation successful", async () => {
