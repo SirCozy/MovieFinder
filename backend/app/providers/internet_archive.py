@@ -22,14 +22,15 @@ def _license_candidate(value: str) -> bool:
     return any(marker in normalized for marker in ALLOWED_LICENSE_MARKERS)
 
 
-def _safe_video_files(files: list[dict]) -> list[dict]:
+def _safe_video_files(identifier: str, files: list[dict]) -> list[dict]:
     found = []
+    supported_formats = {"mpeg4", "h.264", "h264", "ogg video", "matroska", "quicktime"}
     for item in files:
         name = item.get("name", "")
         fmt = (item.get("format") or "").lower()
         if not name or name.startswith("__") or item.get("private") == "true":
             continue
-        if fmt not in {"mpeg4", "h.264", "h264", "ogg video", "matroska", "quicktime"}:
+        if fmt not in supported_formats:
             continue
         if not re.search(r"\.(mp4|m4v|ogv|mkv|mov)$", name, re.IGNORECASE):
             continue
@@ -41,9 +42,13 @@ def _safe_video_files(files: list[dict]) -> list[dict]:
             "name": name,
             "format": fmt,
             "size_bytes": size or None,
-            "download_url": f"https://archive.org/download/{{quote('', safe='')}}"  # replaced below
+            "download_url": (
+                "https://archive.org/download/"
+                + quote(identifier, safe="")
+                + "/"
+                + quote(name, safe="/")
+            ),
         })
-        found[-1]["download_url"] = "https://archive.org/download/" + quote(item.get("identifier", ""), safe="") + "/" + quote(name, safe="/")
     return found
 
 
@@ -53,7 +58,7 @@ class InternetArchiveProvider:
     async def search_candidates(self, query: str, rows: int = 12) -> list[dict]:
         params = {
             "q": f'mediatype:movies AND title:("{query}")',
-            "fl[]": ["identifier", "title", "year", "licenseurl", "rights", "description"],
+            "fl[]": ["identifier", "title", "year", "licenseurl", "rights"],
             "rows": rows,
             "page": 1,
             "output": "json",
@@ -70,7 +75,7 @@ class InternetArchiveProvider:
                     continue
                 license_value = doc.get("licenseurl") or doc.get("rights") or ""
                 if isinstance(license_value, list):
-                    license_value = " ".join(str(v) for v in license_value)
+                    license_value = " ".join(str(value) for value in license_value)
                 license_value = str(license_value)
 
                 # Require explicit, allow-listed license metadata before even
@@ -78,15 +83,14 @@ class InternetArchiveProvider:
                 if not _license_candidate(license_value):
                     continue
 
-                meta_response = await client.get(METADATA_URL.format(identifier=quote(identifier, safe="")))
+                meta_response = await client.get(
+                    METADATA_URL.format(identifier=quote(identifier, safe=""))
+                )
                 if meta_response.status_code == 404:
                     continue
                 meta_response.raise_for_status()
                 metadata = meta_response.json().get("metadata", {})
-                files = metadata.get("files", [])
-                for file in files:
-                    file["identifier"] = identifier
-                videos = _safe_video_files(files)
+                videos = _safe_video_files(identifier, metadata.get("files", []))
                 if not videos:
                     continue
 
@@ -97,8 +101,12 @@ class InternetArchiveProvider:
                     "license_metadata": license_value,
                     "license_review_status": "candidate_requires_human_review",
                     "availability_status": "no_verified_free_source",
-                    "rights_note": "The repository metadata matches an allow-listed license marker. Rights ownership and license applicability still require review before this can be marked free_verified.",
+                    "rights_note": (
+                        "The repository metadata matches an allow-listed license marker. "
+                        "Rights ownership and license applicability still require review "
+                        "before this can be marked free_verified."
+                    ),
                     "files": videos,
-                    "source_page": f"https://archive.org/details/{quote(identifier, safe='')}",
+                    "source_page": "https://archive.org/details/" + quote(identifier, safe=""),
                 })
             return candidates
