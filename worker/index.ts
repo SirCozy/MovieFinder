@@ -475,7 +475,7 @@ async function searchTMDBCatalog(query: string, type: "movie" | "tv", env: Env) 
   const results = (Array.isArray(payload.results) ? payload.results : []).map((item: Record<string, any>) => {
     const title = String(type === "tv" ? item.name || item.original_name || "" : item.title || item.original_title || "").trim();
     const releaseDate = type === "tv" ? item.first_air_date : item.release_date;
-    const posterPath = typeof item.poster_path === "string" && /^\\/[A-Za-z0-9_./-]+$/.test(item.poster_path)
+    const posterPath = typeof item.poster_path === "string" && item.poster_path.startsWith("/") && /^[A-Za-z0-9_./-]+$/.test(item.poster_path.slice(1))
       ? item.poster_path : null;
     const rating = Number(item.vote_average);
     return {
@@ -484,7 +484,7 @@ async function searchTMDBCatalog(query: string, type: "movie" | "tv", env: Env) 
       imdb_id: null,
       title: title || "Untitled",
       overview: String(item.overview || ""),
-      release_date: typeof releaseDate === "string" && /^\\d{4}-\\d{2}-\\d{2}$/.test(releaseDate) ? releaseDate : null,
+      release_date: typeof releaseDate === "string" && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(releaseDate) ? releaseDate : null,
       genre: type === "movie" ? "Movie" : "TV show",
       poster_url: posterPath ? `https://image.tmdb.org/t/p/w500${posterPath}` : null,
       source: "tmdb",
