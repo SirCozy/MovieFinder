@@ -127,6 +127,26 @@ test("catalog uses TMDB for both movie and TV search when the secret is configur
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("TMDB catalog splits a trailing release year from the movie query", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestedUrl;
+  globalThis.fetch = async input => {
+    requestedUrl = new URL(String(input));
+    return new Response(JSON.stringify({ page: 1, total_results: 0, total_pages: 1, results: [] }), {
+      status: 200, headers: { "Content-Type": "application/json" },
+    });
+  };
+  try {
+    const response = await worker.fetch(
+      new Request("https://example.test/api/v1/catalog/search?query=Night%20of%20the%20Living%20Dead%201968&type=movie"),
+      env({ TMDB_API_KEY: "test-bearer-token" }),
+    );
+    assert.equal(response.status, 200);
+    assert.equal(requestedUrl.searchParams.get("query"), "Night of the Living Dead");
+    assert.equal(requestedUrl.searchParams.get("year"), "1968");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("catalog returns Cinemeta results without calling slower fallback providers", async () => {
   const originalFetch = globalThis.fetch;
   let calls = 0;
@@ -333,7 +353,10 @@ test("Library of Congress film API returns candidates and reports a healthy prov
       assert.equal(url.pathname, "/film-and-videos/");
       assert.equal(url.searchParams.get("fo"), "json");
       assert.equal(url.searchParams.get("at"), "results");
-      return new Response(JSON.stringify({ results: [{
+      const headers = new Headers(arguments[1]?.headers);
+      assert.match(headers.get("User-Agent") || "", /^MovieFinder\\/1\\.0/);
+      assert.equal(headers.get("Accept"), "application/json");
+      return new Response(JSON.stringify({
         id: "https://www.loc.gov/item/2017600001/",
         title: "The Test Film",
         date: "1940",
