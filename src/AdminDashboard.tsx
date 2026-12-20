@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Activity, BarChart3, CalendarDays, Heart, KeyRound, RefreshCw, Users } from "lucide-react";
+import { Activity, BarChart3, CalendarDays, Heart, KeyRound, RefreshCw, Users, Megaphone, Trash2 } from "lucide-react";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
+type Sponsor = { id:number; placement_key:string; sponsor_name:string; label:string; creative_url:string; destination_url:string; is_enabled:number; starts_at:string|null; ends_at:string|null };
 type Analytics = {
   total_events: number;
   unique_anonymous_sessions: number;
@@ -16,6 +17,10 @@ export default function AdminDashboard() {
   const [data, setData] = useState<Analytics | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [sponsors, setSponsors] = useState<Sponsor[]>([]);
+  const [sponsorBusy, setSponsorBusy] = useState(false);
+  const [sponsorMessage, setSponsorMessage] = useState("");
+  const [sponsorDraft, setSponsorDraft] = useState({ placement_key:"home-feed", sponsor_name:"", creative_url:"", destination_url:"", starts_at:"", ends_at:"" });
 
   async function loadAnalytics(secret = token) {
     if (!secret.trim()) {
@@ -35,6 +40,10 @@ export default function AdminDashboard() {
       }
       const result = await response.json() as Analytics;
       setData(result);
+      const sponsorResponse = await fetch(`${API_BASE}/api/v1/admin/sponsors`, { headers: { "X-Admin-Token": secret } });
+      if (!sponsorResponse.ok) throw new Error("Analytics loaded, but sponsor management could not be opened.");
+      const sponsorData = await sponsorResponse.json() as { placements:Sponsor[] };
+      setSponsors(sponsorData.placements || []);
       setToken(secret);
       sessionStorage.setItem("mf_admin_token", secret);
     } catch (err) {
@@ -43,6 +52,39 @@ export default function AdminDashboard() {
     } finally {
       setLoading(false);
     }
+  }
+
+
+  async function saveSponsor(event: React.FormEvent) {
+    event.preventDefault(); setSponsorBusy(true); setSponsorMessage("");
+    try {
+      const response = await fetch(`${API_BASE}/api/v1/admin/sponsors`, { method:"POST", headers:{"Content-Type":"application/json","X-Admin-Token":token}, body:JSON.stringify({...sponsorDraft,is_enabled:false,starts_at:sponsorDraft.starts_at || null,ends_at:sponsorDraft.ends_at || null}) });
+      const result = await response.json() as {detail?:string}; if (!response.ok) throw new Error(result.detail || "Could not save sponsor.");
+      setSponsorMessage("Saved as disabled. Enable it when ready.");
+      setSponsorDraft({placement_key:"home-feed",sponsor_name:"",creative_url:"",destination_url:"",starts_at:"",ends_at:""});
+      const refreshed=await fetch(`${API_BASE}/api/v1/admin/sponsors`,{headers:{"X-Admin-Token":token}});
+      const data=await refreshed.json() as {placements:Sponsor[]}; setSponsors(data.placements || []);
+    } catch(err) { setSponsorMessage(err instanceof Error ? err.message : "Could not save sponsor."); }
+    finally { setSponsorBusy(false); }
+  }
+  async function changeSponsor(sponsor:Sponsor, enabled:boolean) {
+    setSponsorBusy(true); setSponsorMessage("");
+    try {
+      const response=await fetch(`${API_BASE}/api/v1/admin/sponsors`,{method:"POST",headers:{"Content-Type":"application/json","X-Admin-Token":token},body:JSON.stringify({...sponsor,is_enabled:enabled})});
+      const result=await response.json() as {detail?:string}; if(!response.ok) throw new Error(result.detail || "Could not update sponsor.");
+      setSponsors(current=>current.map(item=>item.id===sponsor.id?{...item,is_enabled:enabled?1:0}:item));
+    } catch(err) { setSponsorMessage(err instanceof Error?err.message:"Could not update sponsor."); }
+    finally { setSponsorBusy(false); }
+  }
+  async function deleteSponsor(id:number) {
+    if(!window.confirm("Delete this sponsor placement?")) return;
+    setSponsorBusy(true); setSponsorMessage("");
+    try {
+      const response=await fetch(`${API_BASE}/api/v1/admin/sponsors`,{method:"DELETE",headers:{"Content-Type":"application/json","X-Admin-Token":token},body:JSON.stringify({id})});
+      if(!response.ok) throw new Error("Could not delete sponsor.");
+      setSponsors(current=>current.filter(item=>item.id!==id));
+    } catch(err) { setSponsorMessage(err instanceof Error?err.message:"Could not delete sponsor."); }
+    finally { setSponsorBusy(false); }
   }
 
   const maxDaily = Math.max(1, ...(data?.daily_events.map(item => item.events) || [1]));
@@ -84,6 +126,21 @@ export default function AdminDashboard() {
             <div className="admin-panel-title"><div><Activity/><h2>Feature usage</h2></div></div>
             {data.events_by_name.length ? <div className="event-chart">{data.events_by_name.map(item => <div className="event-row" key={item.event_name}><div><span>{item.event_name.replace(/_/g, " ")}</span><b>{item.count}</b></div><div className="bar-track"><i style={{width:`${Math.max(3, item.count / maxEvent * 100)}%`}}/></div></div>)}</div> : <p className="admin-empty">No events recorded yet.</p>}
           </article>
+        </section>
+
+        <section className="admin-panel sponsor-admin">
+          <div className="admin-panel-title"><div><Megaphone/><h2>Sponsor placements</h2></div><small>MANUAL CONTROL · HTTPS ONLY</small></div>
+          <p className="admin-empty">Reserved ad placements. New placements start disabled. Static image creatives only; no third-party scripts.</p>
+          <form className="sponsor-form" onSubmit={saveSponsor}>
+            <label>Placement key<input required minLength={2} maxLength={40} value={sponsorDraft.placement_key} onChange={e=>setSponsorDraft({...sponsorDraft,placement_key:e.target.value.toLowerCase().replace(/\s+/g,"-")})}/></label>
+            <label>Sponsor name<input required maxLength={80} value={sponsorDraft.sponsor_name} onChange={e=>setSponsorDraft({...sponsorDraft,sponsor_name:e.target.value})}/></label>
+            <label>Image creative URL (HTTPS)<input required type="url" value={sponsorDraft.creative_url} onChange={e=>setSponsorDraft({...sponsorDraft,creative_url:e.target.value})} placeholder="https://..."/></label>
+            <label>Destination URL (HTTPS)<input required type="url" value={sponsorDraft.destination_url} onChange={e=>setSponsorDraft({...sponsorDraft,destination_url:e.target.value})} placeholder="https://..."/></label>
+            <div className="sponsor-dates"><label>Starts at<input type="datetime-local" value={sponsorDraft.starts_at} onChange={e=>setSponsorDraft({...sponsorDraft,starts_at:e.target.value})}/></label><label>Ends at<input type="datetime-local" value={sponsorDraft.ends_at} onChange={e=>setSponsorDraft({...sponsorDraft,ends_at:e.target.value})}/></label></div>
+            <button className="admin-refresh" disabled={sponsorBusy}>{sponsorBusy?"Saving…":"Save disabled placement"}</button>
+          </form>
+          {sponsorMessage && <p className="admin-empty">{sponsorMessage}</p>}
+          <div className="sponsor-list">{sponsors.length?sponsors.map(sponsor=><article key={sponsor.id}><div><b>{sponsor.sponsor_name}</b><small>{sponsor.placement_key} · {sponsor.is_enabled?"Enabled":"Disabled"}</small></div><div className="sponsor-actions"><button disabled={sponsorBusy} onClick={()=>changeSponsor(sponsor,!sponsor.is_enabled)}>{sponsor.is_enabled?"Disable":"Enable"}</button><button disabled={sponsorBusy} aria-label="Delete placement" onClick={()=>deleteSponsor(sponsor.id)}><Trash2 size={14}/></button></div></article>):<p className="admin-empty">No sponsor placements yet.</p>}</div>
         </section>
         <p className="admin-footnote">Anonymous aggregate analytics only. This dashboard does not identify individual visitors or show their searches.</p>
         {error && <p className="admin-error">{error}</p>}
