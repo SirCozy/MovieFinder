@@ -16,7 +16,6 @@ interface D1Database {
 interface Env {
   DB: D1Database;
   TMDB_API_KEY?: string;
-  ADMIN_API_TOKEN?: string;
   RATE_LIMIT_SALT?: string;
   PAYSTACK_SECRET_KEY?: string;
   APP_BASE_URL?: string;
@@ -50,11 +49,6 @@ export function safeEqual(a: string, b: string): boolean {
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
-}
-export function authorized(request: Request, env: Env): boolean {
-  const expected = env.ADMIN_API_TOKEN || "";
-  const supplied = request.headers.get("X-Admin-Token") || "";
-  return Boolean(expected && supplied && safeEqual(expected, supplied));
 }
 function normalizeLicense(value: unknown): string {
   return Array.isArray(value) ? value.map(String).join(" ") : String(value || "");
@@ -109,7 +103,7 @@ async function enforceApiLimit(request: Request, env: Env, bucket: string): Prom
   const policy = API_LIMITS[bucket];
   if (!policy) return null;
   const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-  const pepper = env.RATE_LIMIT_SALT || env.ADMIN_API_TOKEN || "moviefinder-rate-limit-v1";
+  const pepper = env.RATE_LIMIT_SALT || "moviefinder-rate-limit-v1";
   const ipHash = await sha256(`${pepper}:${ip}`);
   const key = await sha256(`${ipHash}:${bucket}`);
   await env.DB.prepare(`INSERT INTO api_rate_limits (bucket_key, window_started_at, request_count)
@@ -176,7 +170,7 @@ function cookieHeader(name: string, value: string, maxAge: number, path = "/api/
   return `${name}=${value}; HttpOnly; Secure; SameSite=Lax; Path=${path}; Max-Age=${maxAge}`;
 }
 async function currentAdmin(request: Request, env: Env): Promise<string | null> {
-  if (!oauthEnabled(env)) return authorized(request, env) ? "legacy-token" : null;
+  if (!oauthEnabled(env)) return null;
   const token = cookieValue(request, "mf_admin_session");
   if (!token) return null;
   const row = await env.DB.prepare("SELECT github_login FROM admin_sessions WHERE token_hash=? AND expires_at > unixepoch()")
@@ -193,7 +187,7 @@ function validAdminOrigin(request: Request, env: Env): boolean {
   catch { return false; }
 }
 async function adminAuthStatus(request: Request, env: Env): Promise<Response> {
-  if (!oauthEnabled(env)) return json({ mode: "token", authenticated: false });
+  if (!oauthEnabled(env)) return json({ mode: "unconfigured", authenticated: false });
   const username = await currentAdmin(request, env);
   return json({ mode: "github", authenticated: Boolean(username), username: username || null });
 }
@@ -697,7 +691,7 @@ export default {
       url.pathname === "/api/v1/admin/analytics" || url.pathname === "/api/v1/admin/rights-reviews";
     if (adminRoute) {
       if (oauthEnabled(env) && ["POST","DELETE","PUT","PATCH"].includes(request.method) && !validAdminOrigin(request, env)) return error("Invalid request origin.", 403);
-      if (!oauthEnabled(env) && !env.ADMIN_API_TOKEN) return error("Admin access is not configured.", 503);
+      if (!oauthEnabled(env)) return error("GitHub administrator access is not configured.", 503);
       if (!await adminAllowed(request, env)) return error("Administrator authentication required.", 401);
       if (url.pathname === "/api/v1/admin/sponsors" && ["GET","POST","DELETE"].includes(request.method)) return sponsorPlacements(request, env);
       if (url.pathname === "/api/v1/admin/security" && request.method === "GET") return adminSecurity(env);
