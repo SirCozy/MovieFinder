@@ -156,10 +156,10 @@ export function isExactTitleMatch(query: unknown, candidate: unknown, queryYear?
   const wanted = normalizeTitle(query);
   const found = normalizeTitle(candidate);
   if (wanted.length < 2) return false;
-  if (found === wanted) return true;
   const candidateYearMatch = String(candidate || "").match(/\b((?:18|19|20|21)\d{2})\b/);
   const requestedYear = String(queryYear || "").match(/(?:18|19|20|21)\d{2}/)?.[0];
   const foundYear = String(candidateYear || candidateYearMatch?.[1] || "").match(/(?:18|19|20|21)\d{2}/)?.[0];
+  if (found === wanted) return !requestedYear || !foundYear || foundYear === requestedYear;
   const withoutYear = normalizeTitle(String(candidate || "").replace(/\b(?:18|19|20|21)\d{2}\b/g, " "));
   return Boolean(requestedYear && foundYear === requestedYear && withoutYear === wanted);
 }
@@ -805,9 +805,9 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
     const trailerCollection = collections.some((value: string) => /trailer|preview|teaser|promo/.test(value));
     const preferredCollection = collections.some((value: string) => /feature_films|moviesandfilms|publicdomainmovies|prelinger/.test(value));
     const score = (isExactTitleMatch(query, title, year, doc.year) ? 100 : 60)
-      + (year && candidateYear === year ? 25 : 0)
+      + (year && candidateYear === year ? 60 : 0)
       + (preferredCollection ? 12 : 0)
-      - (yearMismatch ? 35 : 0)
+      - (yearMismatch ? 120 : 0)
       - (trailerCollection ? 80 : 0);
     return [{ doc, identifier, title, candidateYear, yearMismatch, collections, score, trailerCollection }];
   }).sort((a: any, b: any) => b.score - a.score).slice(0, 10);
@@ -918,10 +918,15 @@ async function searchLibraryOfCongressCandidates(query: string, year: string) {
   search.searchParams.set("q", query);
   search.searchParams.set("fo", "json");
   search.searchParams.set("c", "20");
-  const response = await fetch(search, { headers: { Accept: "application/json", "User-Agent": "MovieFinder/0.1 (public collection discovery)" } });
-  if (!response.ok) throw new Error("Library of Congress returned an error.");
+  search.searchParams.set("at", "results");
+  const response = await fetch(search, {
+    headers: { Accept: "application/json", "User-Agent": "MovieFinder/0.1 (public collection discovery)" },
+    signal: AbortSignal.timeout(7000),
+  });
+  if (!response.ok) throw new Error(`Library of Congress HTTP ${response.status}.`);
   const payload = await response.json() as any;
-  const docs = Array.isArray(payload?.results) ? payload.results : [];
+  if (!Array.isArray(payload?.results)) throw new Error("Library of Congress returned an unexpected JSON response.");
+  const docs = payload.results;
   return docs.filter((doc:any) => isExactTitleMatch(query, doc.title, year, doc.date))
     .slice(0, 8).map((doc:any) => ({
       source: "library_of_congress",
