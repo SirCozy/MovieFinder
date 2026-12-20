@@ -139,7 +139,8 @@ LIMIT 25
     headers: { "Cache-Control": "public, max-age=120, s-maxage=300" },
   });
 }
-\nasync function searchMovies(url: URL, env: Env) {
+
+async function searchMovies(url: URL, env: Env) {
   const query = (url.searchParams.get("query") || "").trim();
   const page = Number(url.searchParams.get("page") || "1");
   if (!query || query.length > 120 || !Number.isInteger(page) || page < 1 || page > 500) return error("Invalid query or page.", 422);
@@ -260,7 +261,8 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/health" && request.method === "GET") return json({ status: "ok", service: "moviefinder-api" });
-    if (url.pathname === "/api/v1/catalog/search" && request.method === "GET") return searchOpenCatalog(url);\n    if (url.pathname === "/api/v1/movies/search" && request.method === "GET") return searchMovies(url, env);
+    if (url.pathname === "/api/v1/catalog/search" && request.method === "GET") return searchOpenCatalog(url);
+    if (url.pathname === "/api/v1/movies/search" && request.method === "GET") return searchMovies(url, env);
     if (url.pathname === "/api/v1/download-candidates" && request.method === "GET") return searchDownloadCandidates(url);
     if (url.pathname === "/api/v1/analytics/events" && request.method === "POST") return analytics(request, env);
     if (url.pathname === "/api/v1/admin/analytics" && request.method === "GET") {
