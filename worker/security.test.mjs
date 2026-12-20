@@ -22,13 +22,15 @@ class FakeD1 {
     this.usageEvents = [];
     this.filteredEvents = [];
     this.traffic = [];
+    this.dailyReports = [];
+    this.reportQueryBindings = [];
   }
   prepare(sql) {
     const db = this;
     let values = [];
     return {
       bind(...args) { values = args; return this; },
-      async run() {
+      async run() {\n        if (sql.includes("INSERT INTO daily_reports")) { db.dailyReports.push({ sql, values }); }
         if (sql.includes("INSERT INTO api_rate_limits")) {
           const key = values[0];
           db.rateCounts.set(key, (db.rateCounts.get(key) || 0) + 1);
@@ -51,7 +53,7 @@ class FakeD1 {
         }
         return { success: true, meta: { changes: 1 } };
       },
-      async first() {
+      async first() {\n        if (sql.includes("COUNT(*) AS total_events")) { db.reportQueryBindings.push({ sql, values }); return { total_events: 7, unique_sessions: 3 }; }\n        if (sql.includes("AS not_blocked")) { db.reportQueryBindings.push({ sql, values }); return { total: 11, not_blocked: 10, rejected: 1 }; }\n        if (sql.includes("AS blocks")) { db.reportQueryBindings.push({ sql, values }); return { blocks: 2, unique_clients: 1 }; }\n        if (sql.includes("AS count FROM analytics_filtered_events")) { db.reportQueryBindings.push({ sql, values }); return { count: 4 }; }
         if (sql.includes("SELECT request_count FROM api_rate_limits")) {
           return { request_count: db.rateCounts.get(values[0]) || 0 };
         }
@@ -59,7 +61,7 @@ class FakeD1 {
         if (sql.includes("COUNT(*) AS blocked_requests")) return { blocked_requests: 0, unique_clients: 0 };
         return null;
       },
-      async all() { return { results: [] }; },
+      async all() { if (sql.includes("GROUP BY event_name")) { db.reportQueryBindings.push({ sql, values }); return { results: [{ event_name: "page_view", count: 7 }] }; } return { results: [] }; },
     };
   }
 }
@@ -559,4 +561,25 @@ test("subtitle download accepts only trusted OpenSubtitles download URLs", async
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("daily report cron snapshots the previous UTC day using closed UTC boundaries", async () => {
+  const db = new FakeD1();
+  const runtime = { DB: db };
+  await worker.scheduled({ cron: "15 0 * * *", scheduledTime: Date.parse("2026-12-21T00:15:00.000Z") }, runtime, {});
+  assert.equal(db.dailyReports.length, 1);
+  assert.equal(db.dailyReports[0].values[0], "2026-12-20");
+  assert.equal(db.dailyReports[0].values[1], 7);
+  assert.ok(db.reportQueryBindings.length >= 5);
+  for (const query of db.reportQueryBindings) {
+    assert.deepEqual(query.values, ["2026-12-20 00:00:00", "2026-12-21 00:00:00"]);
+    assert.match(query.sql, />= \? AND .*< \?/);
+  }
+  assert.match(db.dailyReports[0].sql, /ON CONFLICT\(report_date\) DO NOTHING/);
+});
+
+test("daily report cron ignores unrelated schedules", async () => {
+  const db = new FakeD1();
+  await worker.scheduled({ cron: "0 * * * *", scheduledTime: Date.parse("2026-12-21T00:00:00.000Z") }, { DB: db }, {});
+  assert.equal(db.dailyReports.length, 0);
 });
