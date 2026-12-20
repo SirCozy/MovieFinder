@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Activity, BarChart3, CalendarDays, KeyRound, RefreshCw, Users } from "lucide-react";
+import { Activity, BarChart3, CalendarDays, Heart, KeyRound, RefreshCw, Users } from "lucide-react";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 type Analytics = {
@@ -7,6 +7,7 @@ type Analytics = {
   unique_anonymous_sessions: number;
   events_by_name: { event_name: string; count: number }[];
   daily_events: { day: string; events: number }[];
+  donations?: { successful_count: number; total_ngn: number; pending_count: number };
 };
 
 export default function AdminDashboard() {
@@ -54,7 +55,7 @@ export default function AdminDashboard() {
     </header>
     <main className="admin-main">
       <div className="admin-title">
-        <div><small>CONTROL ROOM</small><h1>Usage overview</h1><p>Understand how people use MovieFinder.</p></div>
+        <div><small>CONTROL ROOM</small><h1>Usage overview</h1><p>Understand usage and voluntary support for MovieFinder.</p></div>
         <button className="admin-refresh" onClick={() => loadAnalytics()} disabled={loading || !token}><RefreshCw size={16}/> Refresh</button>
       </div>
       {!data && <section className="admin-login">
@@ -72,6 +73,7 @@ export default function AdminDashboard() {
           <article><Activity/><span>Total tracked events</span><strong>{data.total_events.toLocaleString()}</strong></article>
           <article><Users/><span>Anonymous sessions</span><strong>{data.unique_anonymous_sessions.toLocaleString()}</strong></article>
           <article><CalendarDays/><span>Days with activity</span><strong>{data.daily_events.length}</strong></article>
+          <article><Heart/><span>Verified support (NGN)</span><strong>₦{(data.donations?.total_ngn || 0).toLocaleString("en-NG")}</strong><small>{data.donations?.successful_count || 0} successful · {data.donations?.pending_count || 0} pending</small></article>
         </section>
         <section className="admin-panels">
           <article className="admin-panel">
