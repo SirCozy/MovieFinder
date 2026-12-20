@@ -122,3 +122,15 @@
 .movie-details-meta span {
   max-width: 100%;
 }
+
+
+/* Subtitle discovery */
+.subtitle-controls{display:flex!important;align-items:center;gap:8px;margin:12px 0!important}
+.subtitle-controls select{min-width:0;flex:1;background:#242630;color:#eee;border:1px solid #484653;border-radius:5px;padding:10px;font-size:11px}
+.subtitle-controls button,.subtitle-result button{display:flex;align-items:center;justify-content:center;gap:7px;background:#d9b578;color:#18130d;border:0;border-radius:5px;padding:10px 12px;font-size:11px;font-weight:700}
+.subtitle-controls button:disabled,.subtitle-result button:disabled{opacity:.55}
+.subtitle-result{padding:12px 0;border-top:1px solid #34333d;margin-top:10px}
+.subtitle-result>b{font-size:11px;color:#eee}
+.subtitle-result>p{margin:5px 0 9px;font-size:10px;color:#aaa}
+.subtitle-result button{width:100%;margin:8px 0 0}
+.subtitle-result .source-link{margin-top:8px}
