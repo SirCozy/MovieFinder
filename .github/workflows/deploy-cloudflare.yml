@@ -35,4 +35,4 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: f22f91977c45441f5b1140cebc0af60b
-        run: npx cf deploy --prebuilt
+        run: npx cf deploy --prebuilt --force
