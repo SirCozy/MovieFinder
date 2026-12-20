@@ -156,10 +156,10 @@ export function isExactTitleMatch(query: unknown, candidate: unknown, queryYear?
   const found = normalizeTitle(candidate);
   if (wanted.length < 2) return false;
   if (found === wanted) return true;
-  const candidateYearMatch = String(candidate || "").match(/\\b((?:18|19|20|21)\\d{2})\\b/);
-  const requestedYear = String(queryYear || "").match(/(?:18|19|20|21)\\d{2}/)?.[0];
-  const foundYear = String(candidateYear || candidateYearMatch?.[1] || "").match(/(?:18|19|20|21)\\d{2}/)?.[0];
-  const withoutYear = normalizeTitle(String(candidate || "").replace(/\\b(?:18|19|20|21)\\d{2}\\b/g, " "));
+  const candidateYearMatch = String(candidate || "").match(/\b((?:18|19|20|21)\d{2})\b/);
+  const requestedYear = String(queryYear || "").match(/(?:18|19|20|21)\d{2}/)?.[0];
+  const foundYear = String(candidateYear || candidateYearMatch?.[1] || "").match(/(?:18|19|20|21)\d{2}/)?.[0];
+  const withoutYear = normalizeTitle(String(candidate || "").replace(/\b(?:18|19|20|21)\d{2}\b/g, " "));
   return Boolean(requestedYear && foundYear === requestedYear && withoutYear === wanted);
 }
 export function safeVideoFiles(files: unknown[]): Array<{name:string;format:string;size_bytes:number|null}> {
@@ -802,19 +802,19 @@ async function searchLibraryOfCongressCandidates(query: string, year: string) {
       source: "library_of_congress",
       identifier: String(doc.id || doc.url || ""),
       title: String(doc.title || "Untitled collection item"),
-      year: String(doc.date || "").match(/(?:18|19|20|21)\\d{2}/)?.[0] || null,
+      year: String(doc.date || "").match(/(?:18|19|20|21)\d{2}/)?.[0] || null,
       license_metadata: Array.isArray(doc.rights) ? doc.rights.join("; ") : String(doc.rights || doc.rights_advisory || "Rights information not supplied in search record"),
       license_review_status: "candidate_requires_human_review",
       availability_status: "no_verified_free_source",
       rights_note: "Library of Congress catalogue match. Check the item's rights advisory and individual file terms before downloading or redistributing.",
       files: [],
-      source_page: String(doc.id || doc.url || "https://www.loc.gov/film-and-videos/").replace(/^http:\\/\\//i, "https://"),
+      source_page: String(doc.id || doc.url || "https://www.loc.gov/film-and-videos/").replace(/^http:\/\//i, "https://"),
     }));
 }
 async function searchDownloadCandidates(url: URL, env: Env) {
   const query = (url.searchParams.get("query") || "").trim();
   const year = (url.searchParams.get("year") || "").trim();
-  if (query.length < 2 || query.length > 120 || (year && !/^(18|19|20|21)\\d{2}$/.test(year))) return error("Enter a valid movie title and optional four-digit release year.", 422);
+  if (query.length < 2 || query.length > 120 || (year && !/^(18|19|20|21)\d{2}$/.test(year))) return error("Enter a valid movie title and optional four-digit release year.", 422);
   const [archive, loc] = await Promise.allSettled([
     searchInternetArchiveCandidates(query, year, env),
     searchLibraryOfCongressCandidates(query, year),
