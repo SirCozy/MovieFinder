@@ -11,6 +11,8 @@ type Security = {
   traffic:{total_requests:number;allowed_requests:number;blocked_requests:number};
   filtered_analytics:{client_type:string;count:number}[];
 };
+type DailyReport = { report_date:string; total_events:number; unique_sessions:number; api_total:number; api_not_blocked:number; api_rejected:number; rate_limit_blocks:number; unique_blocked_clients:number; filtered_automated_events:number; event_breakdown_json:string; created_at:string };
+type ReportsData = { daily_reports:DailyReport[] };
 type Analytics = {
   total_events: number;
   unique_anonymous_sessions: number;
@@ -31,6 +33,7 @@ export default function AdminDashboard() {
   const [rightsMessage, setRightsMessage] = useState("");
   const [rightsDraft, setRightsDraft] = useState({source:"internet_archive",identifier:"",reviewer:"",rights_authority_evidence:"",license_text:"",file_inspection_note:"",approved_file_names:"",rights_confirmed:false,license_applies_to_file:false,attribution_reviewed:false});
   const [security, setSecurity] = useState<Security | null>(null);
+  const [reports, setReports] = useState<ReportsData | null>(null);
   const [sponsorBusy, setSponsorBusy] = useState(false);
   const [sponsorMessage, setSponsorMessage] = useState("");
   const [sponsorDraft, setSponsorDraft] = useState({ placement_key:"home-feed", sponsor_name:"", creative_url:"", destination_url:"", starts_at:"", ends_at:"" });
@@ -52,6 +55,9 @@ export default function AdminDashboard() {
       const securityResponse = await fetch(`${API_BASE}/api/v1/admin/security`);
       if (!securityResponse.ok) throw new Error("Usage and sponsor data loaded, but security monitoring could not be opened.");
       setSecurity(await securityResponse.json() as Security);
+      const reportsResponse = await fetch(`${API_BASE}/api/v1/admin/reports`);
+      if (!reportsResponse.ok) throw new Error("Usage data loaded, but daily report history could not be opened.");
+      setReports(await reportsResponse.json() as ReportsData);
       const rightsResponse = await fetch(`${API_BASE}/api/v1/admin/rights-reviews`);
       if (!rightsResponse.ok) throw new Error("Usage data loaded, but rights-review records could not be opened.");
       setRightsReviews(await rightsResponse.json() as RightsReview[]);
@@ -194,6 +200,17 @@ export default function AdminDashboard() {
           </article>
         </section>
 
+
+        <section className="admin-panel sponsor-admin">
+          <div className="admin-panel-title"><div><CalendarDays/><h2>Reports &amp; history</h2></div><small>DAILY ARCHIVE · LAST 365 DAYS</small></div>
+          <div className="security-summary">
+            <article><span>Live lifetime events</span><strong>{data.total_events.toLocaleString()}</strong></article>
+            <article><span>Live lifetime anonymous sessions</span><strong>{data.unique_anonymous_sessions.toLocaleString()}</strong></article>
+            <article><span>Archived days</span><strong>{reports?.daily_reports.length.toLocaleString() || "0"}</strong></article>
+          </div>
+          <p className="admin-empty">Lifetime totals are live counts from the existing analytics ledger, including activity before this archive and the current day. Daily snapshots are immutable and begin after the first successful scheduled run; older daily activity remains in the existing chart.</p>
+          <div className="sponsor-list">{reports?.daily_reports.length ? reports.daily_reports.map(item=><article key={item.report_date}><div><b>{item.report_date}</b><small>{item.total_events.toLocaleString()} events · {item.unique_sessions.toLocaleString()} sessions · {item.api_total.toLocaleString()} API requests</small><small>{item.rate_limit_blocks.toLocaleString()} rate-limit blocks · {item.filtered_automated_events.toLocaleString()} filtered automated events</small></div></article>) : <p className="admin-empty">No daily snapshots yet. The first report will be saved after the next UTC day closes.</p>}</div>
+        </section>
 
                 <section className="admin-panel sponsor-admin">
           <div className="admin-panel-title"><div><Activity/><h2>Beta feedback</h2></div><small>PRIVATE SUBMISSIONS · LATEST 100</small></div>
