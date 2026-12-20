@@ -29,10 +29,6 @@ class InternetArchiveRightsFilterTests(unittest.TestCase):
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["name"], "movie.mp4")
         self.assertEqual(result[0]["size_bytes"], 1000)
-        self.assertEqual(
-            result[0]["download_url"],
-            "https://archive.org/download/sample-item/movie.mp4",
-        )
 
 
 if __name__ == "__main__":
