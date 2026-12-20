@@ -325,3 +325,72 @@ test("Wikimedia Commons returns exact-year video candidates without granting unr
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("subtitle search fails clearly without an API key and maps OpenSubtitles results safely", async () => {
+  const missing = await worker.fetch(
+    new Request("https://example.test/api/v1/subtitles/search?query=The%20Matrix&year=1999&language=en"),
+    env(),
+  );
+  assert.equal(missing.status, 503);
+  assert.equal((await missing.json()).status, "not_configured");
+
+  const originalFetch = globalThis.fetch;
+  let requestedUrl = "";
+  let apiKey = "";
+  globalThis.fetch = async (input, init) => {
+    requestedUrl = String(input);
+    apiKey = new Headers(init?.headers).get("Api-Key") || "";
+    return new Response(JSON.stringify({
+      total_count: 1,
+      data: [{
+        id: "sub-1",
+        attributes: {
+          subtitle_id: "sub-1",
+          language: "en",
+          release: "The.Matrix.1999.1080p",
+          moviehash_match: true,
+          download_count: 120,
+          files: [{ file_id: 123456, file_name: "matrix.srt" }],
+        },
+      }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    const response = await worker.fetch(
+      new Request("https://example.test/api/v1/subtitles/search?query=The%20Matrix&year=1999&language=en"),
+      env({ OPENSUBTITLES_API_KEY: "test-api-key" }),
+    );
+    const payload = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(apiKey, "test-api-key");
+    assert.match(requestedUrl, /languages=en/);
+    assert.equal(payload.results[0].moviehash_match, true);
+    assert.equal(payload.results[0].file_id, "123456");
+    assert.equal(payload.results[0].source_page, "https://www.opensubtitles.com/en/subtitles/sub-1");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("subtitle download accepts only trusted OpenSubtitles download URLs", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    link: "https://dl.opensubtitles.com/download/example",
+    file_name: "movie.en.srt",
+    remaining: 4,
+  }), { status: 200, headers: { "Content-Type": "application/json" } });
+  try {
+    const response = await worker.fetch(
+      new Request("https://example.test/api/v1/subtitles/download", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ file_id: "123456" }),
+      }),
+      env({ OPENSUBTITLES_API_KEY: "test-api-key" }),
+    );
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).file_name, "movie.en.srt");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
