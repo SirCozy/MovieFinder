@@ -17,14 +17,14 @@ MovieFinder is a mobile-first movie discovery and legal offline-viewing interfac
 - [ ] User-file subtitle generation
 - [ ] Local media playback integration
 - [x] Anonymous usage-event collection foundation
-- [x] Voluntary developer-support UI (checkout not yet enabled)
-- [x] Donation and sponsor-placement database schema (migration 0002; not yet applied to production D1)
-- [ ] Paystack checkout, server-side verification, and signed webhook handling
+- [x] Voluntary developer-support UI with Paystack-hosted checkout flow
+- [x] Donation and sponsor-placement schema applied to production D1
+- [x] Server-side Paystack initialization, transaction verification, and signed webhook handling (requires secret configuration)
 - [ ] Sponsor campaign controls and live ad delivery
 - [x] Private analytics dashboard at `/admin` (requires deployed/configured backend)
 - [x] Persistent production database foundation (Cloudflare D1; Worker deployment still pending)\n- [ ] Authenticated admin accounts (current admin access uses a shared secret)
 
-**Important:** The app is deployed on Cloudflare Workers. Recent repository changes still require a successful GitHub Actions deployment before they are considered live. Download availability, subtitle listings, and media playback are not yet connected. Metadata results never imply that a title is free to download. Developer support is currently a preview UI; no payments are collected. Sponsor placements are schema-only and no advertisements are being served.
+**Important:** The app is deployed on Cloudflare Workers. Recent repository changes still require a successful GitHub Actions deployment before they are considered live. Download availability, subtitle listings, and media playback are not yet connected. Metadata results never imply that a title is free to download. Developer support now has a secure Paystack integration, but checkout remains disabled until `PAYSTACK_SECRET_KEY` is configured on the Worker. Sponsor placements are schema-only and no advertisements are being served.
 
 ## Tech stack
 
@@ -77,8 +77,20 @@ After the Worker is created, add these as Worker secrets in its Settings, not as
 
 - `TMDB_API_KEY`: optional TMDB API Read Access Token. Not required for the current Wikidata-powered frontend.
 - `ADMIN_API_TOKEN`: a long, randomly generated secret used by the private `/admin` dashboard.
+- `PAYSTACK_SECRET_KEY`: Paystack secret key used only by the Worker to initialize and verify donations. Never expose it in frontend variables or GitHub source.
+- `APP_BASE_URL`: optional public app origin used for the Paystack callback (for example, the deployed MovieFinder origin). If omitted, the Worker origin is used.
 
 Do not put either secret in `VITE_*` variables or commit them to GitHub. The frontend can use the same-origin API, so `VITE_API_BASE_URL` can remain empty.
+
+### Voluntary support payments
+
+The support form sends the amount and receipt email to the Worker. The Worker creates a pending D1 record, initializes a Paystack NGN transaction, and redirects the donor to Paystack-hosted checkout. The callback is not trusted: MovieFinder verifies the reference against Paystack's transaction verification API and checks status, amount, currency, and reference before marking a donation successful. The Paystack webhook endpoint is:
+
+`POST /api/v1/payments/paystack/webhook`
+
+Configure that exact URL in the Paystack dashboard. The webhook validates Paystack's HMAC-SHA512 signature and independently verifies successful transactions. Donation initialization is limited to five attempts per IP-hash per hour; only a hash is stored. Supported amount range is ₦500–₦500,000. No card details are stored by MovieFinder.
+
+To enable live checkout, configure `PAYSTACK_SECRET_KEY` as a Worker secret. Until then, the API intentionally returns a disabled response and no payment can be taken. Test with Paystack test keys before switching to live keys.
 
 ### Free-tier limits
 
