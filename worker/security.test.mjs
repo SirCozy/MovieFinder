@@ -1,0 +1,171 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import worker, {
+  safeEqual,
+  authorized,
+  safeVideoFiles,
+  evaluateRights,
+  markDonationVerified,
+} from "./index.ts";
+
+class FakeD1 {
+  constructor({ donation = null } = {}) {
+    this.donation = donation;
+    this.rateCounts = new Map();
+    this.securityEvents = [];
+    this.writes = [];
+  }
+  prepare(sql) {
+    const db = this;
+    let values = [];
+    return {
+      bind(...args) { values = args; return this; },
+      async run() {
+        if (sql.includes("INSERT INTO api_rate_limits")) {
+          const key = values[0];
+          db.rateCounts.set(key, (db.rateCounts.get(key) || 0) + 1);
+        } else if (sql.includes("INSERT INTO security_events")) {
+          db.securityEvents.push(values);
+        } else if (sql.includes("UPDATE donations")) {
+          db.writes.push({ sql, values });
+          if (db.donation && values.includes(db.donation.reference)) {
+            if (sql.includes("payment_status='success'")) db.donation.payment_status = "success";
+            if (sql.includes("payment_status='failed'")) db.donation.payment_status = "failed";
+          }
+        }
+        return { success: true, meta: { changes: 1 } };
+      },
+      async first() {
+        if (sql.includes("SELECT request_count FROM api_rate_limits")) {
+          return { request_count: db.rateCounts.get(values[0]) || 0 };
+        }
+        if (sql.includes("FROM donations")) return db.donation;
+        if (sql.includes("COUNT(*) AS blocked_requests")) return { blocked_requests: 0, unique_clients: 0 };
+        return null;
+      },
+      async all() { return { results: [] }; },
+    };
+  }
+}
+
+function env(overrides = {}) {
+  return { DB: new FakeD1(), ...overrides };
+}
+
+test("constant-time token comparison accepts only exact matches", () => {
+  assert.equal(safeEqual("secret-token", "secret-token"), true);
+  assert.equal(safeEqual("secret-token", "secret-tokeN"), false);
+  assert.equal(safeEqual("secret-token", "short"), false);
+});
+
+test("admin authorization requires a configured matching token", () => {
+  const request = new Request("https://example.test/api/v1/admin/security", {
+    headers: { "X-Admin-Token": "correct-token" },
+  });
+  assert.equal(authorized(request, { ADMIN_API_TOKEN: "correct-token" }), true);
+  assert.equal(authorized(request, { ADMIN_API_TOKEN: "different-token" }), false);
+  assert.equal(authorized(request, {}), false);
+});
+
+test("private Internet Archive files are never exposed, including boolean private flags", () => {
+  const files = safeVideoFiles([
+    { name: "public.mp4", format: "MPEG4", size: "1000" },
+    { name: "private-string.mp4", format: "MPEG4", private: "true" },
+    { name: "private-boolean.mp4", format: "MPEG4", private: true },
+    { name: "__ia_thumb.jpg", format: "JPEG" },
+  ]);
+  assert.deepEqual(files.map(file => file.name), ["public.mp4"]);
+});
+
+test("rights review cannot approve without all required evidence", () => {
+  const result = evaluateRights({ reviewer: "reviewer" });
+  assert.equal(result.availability_status, "no_verified_free_source");
+  assert.equal(result.license_review_status, "candidate_requires_human_review");
+  assert.ok(result.missing_evidence.length > 0);
+});
+
+test("admin API rejects an incorrect token and returns defensive headers", async () => {
+  const response = await worker.fetch(
+    new Request("https://example.test/api/v1/admin/security", { headers: { "X-Admin-Token": "wrong" } }),
+    env({ ADMIN_API_TOKEN: "right" }),
+  );
+  assert.equal(response.status, 401);
+  assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff");
+  assert.equal(response.headers.get("X-Frame-Options"), "DENY");
+  assert.equal(response.headers.get("Cache-Control"), "no-store");
+});
+
+test("rate limiter blocks excess catalogue requests and records a security event", async () => {
+  const db = new FakeD1();
+  const runtime = { DB: db, RATE_LIMIT_SALT: "test-only-salt" };
+  let last;
+  for (let i = 0; i < 31; i++) {
+    last = await worker.fetch(
+      new Request("https://example.test/api/v1/catalog/search?query=matrix", {
+        headers: { "CF-Connecting-IP": "192.0.2.10" },
+      }),
+      runtime,
+    );
+  }
+  assert.equal(last.status, 429);
+  assert.equal(last.headers.get("Retry-After"), "60");
+  assert.equal(db.securityEvents.length, 1);
+});
+
+test("analytics rejects unapproved event names before writing", async () => {
+  const db = new FakeD1();
+  const response = await worker.fetch(
+    new Request("https://example.test/api/v1/analytics/events", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ event_name: "admin_escalation", anonymous_session_id: "session-1" }),
+    }),
+    { DB: db },
+  );
+  assert.equal(response.status, 422);
+  assert.equal(db.writes.length, 0);
+});
+
+test("payment verification rejects mismatched amount and does not mark donation successful", async () => {
+  const reference = "mf_0123456789abcdef0123456789abcdef";
+  const db = new FakeD1({ donation: { reference, amount_minor: 50000, currency: "NGN", payment_status: "pending" } });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    status: true,
+    data: { status: "success", amount: 100, currency: "NGN", reference, id: 77 },
+  }), { status: 200, headers: { "Content-Type": "application/json" } });
+  try {
+    const response = await worker.fetch(
+      new Request("https://example.test/api/v1/donations/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reference, status: "success", amount: 500 }),
+      }),
+      { DB: db, PAYSTACK_SECRET_KEY: "test-secret" },
+    );
+    assert.equal(response.status, 409);
+    assert.notEqual(db.donation.payment_status, "success");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("payment state cannot be upgraded from a failed donation", async () => {
+  const reference = "mf_abcdef0123456789abcdef0123456789";
+  const db = new FakeD1({ donation: { reference, amount_minor: 50000, currency: "NGN", payment_status: "failed" } });
+  const result = await markDonationVerified(reference, {
+    status: "success", amount: 50000, currency: "NGN", reference, id: 88,
+  }, { DB: db });
+  assert.equal(result, false);
+  assert.equal(db.writes.length, 0);
+});
+
+test("payment verification is idempotent after a confirmed success", async () => {
+  const reference = "mf_abcdef0123456789abcdef0123456789";
+  const db = new FakeD1({ donation: { reference, amount_minor: 50000, currency: "NGN", payment_status: "success" } });
+  const result = await markDonationVerified(reference, {
+    status: "success", amount: 50000, currency: "NGN", reference, id: 88,
+  }, { DB: db });
+  assert.equal(result, true);
+  assert.equal(db.writes.length, 0);
+});
