@@ -81,6 +81,8 @@ test("public feedback accepts valid reports and stores them privately", async ()
   assert.equal(response.status, 201);
   assert.equal(db.feedback.length, 1);
   assert.deepEqual(db.feedback[0], ["bug", "The search results are not loading.", "tester@example.com"]);
+  assert.equal(db.traffic.length, 1);
+  assert.deepEqual(db.traffic[0], ["/api/v1/feedback", 1, 0]);
 });
 
 test("public feedback rejects invalid categories, short messages and malformed emails", async () => {
