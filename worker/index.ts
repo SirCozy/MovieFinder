@@ -177,9 +177,23 @@ async function searchOpenCatalog(url: URL) {
       genre: genres.slice(0, 3).join(", "),
       poster_url: null,
       imdb_id: typeof imdbValue === "string" ? imdbValue : null,
+      poster_url: (() => {
+        const imageClaim = Array.isArray(claims.P18) ? claims.P18[0] : null;
+        const filename = imageClaim?.mainsnak?.datavalue?.value;
+        if (typeof filename !== "string" || !filename.trim()) return null;
+        const imageUrl = new URL(`https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(filename)}`);
+        imageUrl.searchParams.set("width", "500");
+        return imageUrl.toString();
+      })(),
       source: "wikidata",
       source_url: `https://www.wikidata.org/wiki/${id}`,
-      artwork_source: null,
+      artwork_source: (() => {
+        const imageClaim = Array.isArray(claims.P18) ? claims.P18[0] : null;
+        const filename = imageClaim?.mainsnak?.datavalue?.value;
+        return typeof filename === "string" && filename.trim()
+          ? `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(filename)}`
+          : null;
+      })(),
     }];
   }).sort((a: any, b: any) => {
     const needle = query.toLocaleLowerCase();
