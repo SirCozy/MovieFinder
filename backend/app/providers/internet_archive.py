@@ -1,5 +1,4 @@
 import re
-from urllib.parse import quote
 
 import httpx
 
@@ -42,12 +41,6 @@ def _safe_video_files(identifier: str, files: list[dict]) -> list[dict]:
             "name": name,
             "format": fmt,
             "size_bytes": size or None,
-            "download_url": (
-                "https://archive.org/download/"
-                + quote(identifier, safe="")
-                + "/"
-                + quote(name, safe="/")
-            ),
         })
     return found
 
