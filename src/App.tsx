@@ -1,40 +1,108 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { trackEvent } from './analytics';
 import { Bookmark, Check, Clapperboard, Download, Film, Languages, Menu, Play, Search, Subtitles, X } from 'lucide-react';
 
-type Movie = { id: number; title: string; year: number; genre: string; rating: string; poster: string; summary: string; status: 'free' | 'paid' | 'unknown'; quality?: string[]; subtitles: string[] };
-const movies: Movie[] = [
-  { id: 1, title: 'The Grand Budapest Hotel', year: 2014, genre: 'Comedy · Adventure', rating: '8.1', poster: 'https://image.tmdb.org/t/p/w500/eWdyYQreja6JGCzqHWXpWHDrrPo.jpg', summary: 'A legendary concierge and his protégé become tangled in the theft of a priceless painting and a family fortune.', status: 'unknown', subtitles: ['English', 'French', 'Spanish'] },
-  { id: 2, title: 'Night of the Living Dead', year: 1968, genre: 'Horror · Thriller', rating: '7.8', poster: 'https://image.tmdb.org/t/p/w500/inNUOa9WaltISORcZcvh0DqG5Jt.jpg', summary: 'Strangers take refuge in a farmhouse while the dead begin returning to life.', status: 'free', quality: ['480p', '720p'], subtitles: ['English'] },
-  { id: 3, title: 'Dune: Part Two', year: 2024, genre: 'Sci-Fi · Adventure', rating: '8.5', poster: 'https://image.tmdb.org/t/p/w500/1pdfLvkbY9ohJlCjQH2CZjjYVvJ.jpg', summary: 'Paul Atreides unites with Chani and the Fremen while seeking revenge against those who destroyed his family.', status: 'paid', subtitles: ['English', 'French', 'German', 'Spanish'] },
-  { id: 4, title: 'Sintel', year: 2010, genre: 'Animation · Fantasy', rating: '7.4', poster: 'https://upload.wikimedia.org/wikipedia/commons/thumb/8/8b/Sintel_poster.jpg/440px-Sintel_poster.jpg', summary: 'A young woman searches for a dragon she once rescued in this independently produced animated short.', status: 'free', quality: ['1080p'], subtitles: ['English', 'Dutch'] },
-  { id: 5, title: 'The Secret Life of Walter Mitty', year: 2013, genre: 'Adventure · Drama', rating: '7.3', poster: 'https://image.tmdb.org/t/p/w500/tY6ypjKOOtujhxiSwTmvA4OZ5IE.jpg', summary: 'A daydreamer embarks on a real-life adventure far beyond his comfort zone.', status: 'unknown', subtitles: ['English', 'Portuguese'] },
-  { id: 6, title: 'Big Buck Bunny', year: 2008, genre: 'Animation · Comedy', rating: '6.5', poster: 'https://upload.wikimedia.org/wikipedia/commons/thumb/c/c5/Big_buck_bunny_poster_big.jpg/440px-Big_buck_bunny_poster_big.jpg', summary: 'A gentle giant rabbit gets pushed too far by three mischievous woodland rodents.', status: 'free', quality: ['480p', '720p', '1080p'], subtitles: ['English', 'Spanish', 'German'] }
-];
+type Movie = {
+  id: string;
+  title: string;
+  year: number | null;
+  genre: string;
+  rating: string | null;
+  poster: string | null;
+  summary: string;
+  sourceUrl: string | null;
+  status: 'unknown';
+  subtitles: string[];
+};
+
+type SearchResponse = { results: Array<{
+  id: string; title: string; overview?: string; release_date?: string | null;
+  poster_url?: string | null; source_url?: string | null;
+}> };
+
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
 export default function App() {
   const [query, setQuery] = useState('');
+  const [mediaType, setMediaType] = useState<'movie' | 'tv'>('movie');
   const [tab, setTab] = useState('Discover');
+  const [results, setResults] = useState<Movie[]>([]);
   const [selected, setSelected] = useState<Movie | null>(null);
-  const [saved, setSaved] = useState<number[]>([]);
+  const [saved, setSaved] = useState<string[]>([]);
   const [menu, setMenu] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [searchError, setSearchError] = useState('');
+
   useEffect(() => { trackEvent('page_view'); }, []);
-  const filtered = useMemo(() => movies.filter(m => (m.title + ' ' + m.genre).toLowerCase().includes(query.toLowerCase()) && (tab !== 'Free to watch' || m.status === 'free') && (tab !== 'Subtitles' || m.subtitles.length > 0) && (tab !== 'My watchlist' || saved.includes(m.id))), [query, tab, saved]);
-  const toggle = (id: number) => {
+
+  useEffect(() => {
+    const term = query.trim();
+    if (term.length < 2) {
+      setResults([]);
+      setSearchError('');
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setLoading(true);
+      setSearchError('');
+      try {
+        const params = new URLSearchParams({ query: term, type: mediaType });
+        const response = await fetch(`${API_BASE}/api/v1/catalog/search?${params.toString()}`, { signal: controller.signal });
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+          throw new Error(body.detail || 'Search is temporarily unavailable. Please try again.');
+        }
+        const data = await response.json() as SearchResponse;
+        const mapped = (data.results || []).map(item => ({
+          id: item.id,
+          title: item.title || 'Untitled',
+          year: item.release_date ? Number(item.release_date.slice(0, 4)) || null : null,
+          genre: mediaType === 'movie' ? 'Movie' : 'TV',
+          rating: null,
+          poster: item.poster_url || null,
+          summary: item.overview || 'No description is available yet.',
+          sourceUrl: item.source_url || null,
+          status: 'unknown' as const,
+          subtitles: [],
+        }));
+        setResults(mapped);
+        trackEvent('movie_search');
+      } catch (err) {
+        if (err instanceof Error && err.name !== 'AbortError') {
+          setSearchError(err.message);
+          setResults([]);
+        }
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }, 400);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [query, mediaType]);
+
+  const toggle = (id: string) => {
     const removing = saved.includes(id);
     trackEvent(removing ? 'watchlist_remove' : 'watchlist_add');
     setSaved(s => removing ? s.filter(x => x !== id) : [...s, id]);
   };
-  const tabs = ['Discover', 'Free to watch', 'My watchlist', 'Subtitles'];
+  const visible = tab === 'My watchlist' ? results.filter(m => saved.includes(m.id)) : results;
+  const tabs = ['Discover', 'My watchlist'];
+
   return <div className="app">
-    <header><a className="brand" href="#top"><span className="mark"><Clapperboard size={20}/></span>movie<span>finder</span></a><nav>{tabs.map(t => <button className={tab === t ? 'active' : ''} key={t} onClick={() => {setTab(t); if (t === 'Subtitles') trackEvent('subtitle_search');}}>{t}</button>)}</nav><button className="menu" onClick={() => setMenu(!menu)}><Menu/></button><button className="watch" onClick={() => setTab('My watchlist')}><Bookmark size={17}/> {saved.length}</button></header>
+    <header><a className="brand" href="#top"><span className="mark"><Clapperboard size={20}/></span>movie<span>finder</span></a><nav>{tabs.map(t => <button className={tab === t ? 'active' : ''} key={t} onClick={() => setTab(t)}>{t}</button>)}</nav><button className="menu" onClick={() => setMenu(!menu)}><Menu/></button><button className="watch" onClick={() => setTab('My watchlist')}><Bookmark size={17}/> {saved.length}</button></header>
     {menu && <div className="mobile-nav">{tabs.map(t => <button key={t} onClick={() => {setTab(t);setMenu(false);}}>{t}</button>)}</div>}
-    <main id="top"><section className="hero"><div className="hero-copy"><small>YOUR NEXT MOVIE NIGHT STARTS HERE</small><h1>Find the film.<br/><em>Keep the feeling.</em></h1><p>Discover movies, check where they're available, and find subtitles that fit. All in one place.</p><div className="search"><Search/><input value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => {if (e.key === 'Enter' && query.trim()) trackEvent('movie_search');}} placeholder="Search movies, shows, genres..."/></div><div className="features"><span><Check size={14}/> Verified free sources</span><span><Subtitles size={14}/> Subtitle discovery</span><span><Film size={14}/> Personal library</span></div></div></section>
-    <section className="collection"><div className="heading"><div><small>THE COLLECTION</small><h2>{tab === 'My watchlist' ? 'Your watchlist' : tab === 'Free to watch' ? 'Free to watch' : tab === 'Subtitles' ? 'Subtitle-ready picks' : query ? 'Search results' : 'Find something good'}</h2><p>{query ? 'Showing matches for "' + query + '"' : 'Good stories are worth finding.'}</p></div></div>
-    <div className="grid">{filtered.map(m => <article className="movie" key={m.id} onClick={() => {setSelected(m); trackEvent('movie_open');}}><div className="poster"><img src={m.poster} alt={m.title + ' poster'}/><button className="save" aria-label="Save to watchlist" onClick={e => {e.stopPropagation();toggle(m.id);}}><Bookmark size={17} fill={saved.includes(m.id) ? 'currentColor' : 'none'}/></button>{m.status !== 'unknown' && <label className={m.status}>{m.status === 'free' ? 'FREE SOURCE' : 'PAID ONLY'}</label>}</div><h3>{m.title}</h3><p>{m.year} · {m.genre}</p><div className="meta"><span><Languages size={13}/> {m.subtitles.length} subtitle languages</span><b>★ {m.rating}</b></div></article>)}</div>
-    {filtered.length === 0 && <div className="empty"><Film/><h3>No titles found</h3><p>Try another title or clear your search.</p><button onClick={() => {setQuery('');setTab('Discover');}}>Clear search</button></div>}</section>
-    <section className="value"><div><Download/><b>Honest availability</b><p>We tell you when a free download isn't available.</p></div><div><Subtitles/><b>Subtitles made simple</b><p>Find language options without the extra hunt.</p></div><div><Play/><b>Your library, your way</b><p>Keep favourites and continue watching.</p></div></section></main>
-    <footer><span className="brand"><span className="mark"><Clapperboard size={16}/></span>movie<span>finder</span></span><span>Preview build · Sample catalogue</span></footer>
-    {selected && <div className="overlay" onClick={() => setSelected(null)}><section className="modal" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSelected(null)}><X/></button><img className="modal-poster" src={selected.poster} alt=""/><div className="modal-content"><small>{selected.year} · {selected.genre}</small><h2>{selected.title}</h2><p>{selected.summary}</p><div className="status">{selected.status === 'free' ? <><b><Check/> Authorized free source listed</b><p>Sample listing only. Live source verification is not connected yet.</p><div className="qualities">{selected.quality?.map(q => <span key={q}>{q}</span>)}</div><button onClick={() => alert('Live authorized download sources are not connected yet.') }><Download size={16}/> Download options</button></> : selected.status === 'paid' ? <><b>No free download available</b><p>MovieFinder couldn't find an authorized free download source for this title. It may only be available through paid streaming or rental services.</p></> : <><b>No verified free source found</b><p>This doesn't necessarily mean the movie is premium. We haven't confirmed an authorized free download source yet.</p></>}</div><div className="subtitles"><b><Languages size={16}/> Subtitles · {selected.subtitles.length} languages</b><div>{selected.subtitles.map(s => <span key={s}>{s} · SRT</span>)}</div><p>Subtitle listings are sample data in this preview.</p></div><button className="save-wide" onClick={() => toggle(selected.id)}><Bookmark size={16}/> {saved.includes(selected.id) ? 'Saved to watchlist' : 'Add to watchlist'}</button></div></section></div>}
+    <main id="top"><section className="hero"><div className="hero-copy"><small>YOUR NEXT MOVIE NIGHT STARTS HERE</small><h1>Find the film.<br/><em>Keep the feeling.</em></h1><p>Discover movies and TV shows, check where they're available, and find subtitles that fit. All in one place.</p><div className="search"><Search/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search movies and TV shows..."/></div><div className="media-switch" role="group" aria-label="Search category"><button className={mediaType === 'movie' ? 'selected' : ''} onClick={() => setMediaType('movie')}>Movies</button><button className={mediaType === 'tv' ? 'selected' : ''} onClick={() => setMediaType('tv')}>TV Shows</button></div><div className="features"><span><Check size={14}/> Verified free sources</span><span><Subtitles size={14}/> Subtitle discovery</span><span><Film size={14}/> Personal library</span></div></div></section>
+    <section className="collection"><div className="heading"><div><small>OPEN METADATA SEARCH</small><h2>{tab === 'My watchlist' ? 'Your watchlist' : query.trim().length >= 2 ? 'Search results' : 'Find something good'}</h2><p>{query.trim().length >= 2 ? `Results for "${query.trim()}" · ${mediaType === 'movie' ? 'Movies' : 'TV shows'}` : 'Search a title to discover movies and television.'}</p></div></div>
+    {loading && <div className="search-state"><span className="loader"/> Searching the catalogue...</div>}
+    {searchError && <div className="search-message error">{searchError}</div>}
+    <div className="grid">{visible.map(m => <article className="movie" key={m.id} onClick={() => {setSelected(m); trackEvent('movie_open');}}><div className="poster">{m.poster ? <img src={m.poster} alt={m.title + ' artwork'} loading="lazy"/> : <div className="poster-fallback"><Film size={34}/><span>{m.title}</span></div>}<button className="save" aria-label="Save to watchlist" onClick={e => {e.stopPropagation();toggle(m.id);}}><Bookmark size={17} fill={saved.includes(m.id) ? 'currentColor' : 'none'}/></button></div><h3>{m.title}</h3><p>{m.year || 'Year unavailable'} · {m.genre}</p><div className="meta"><span><Languages size={13}/> Subtitles not checked</span><b>Metadata</b></div></article>)}</div>
+    {!loading && !searchError && query.trim().length < 2 && tab !== 'My watchlist' && <div className="empty"><Search/><h3>Search movies or TV shows</h3><p>Enter at least two characters to search the open catalogue.</p></div>}
+    {!loading && !searchError && query.trim().length >= 2 && visible.length === 0 && <div className="empty"><Film/><h3>{tab === 'My watchlist' ? 'Nothing saved from this search' : 'No matching titles found'}</h3><p>Try another title or switch between Movies and TV Shows.</p></div>}
+    {tab === 'My watchlist' && query.trim().length < 2 && <div className="empty"><Bookmark/><h3>Your watchlist</h3><p>Search for a title and save it here.</p></div>}
+    </section>
+    <section className="value"><div><Download/><b>Honest availability</b><p>We only label a download free when permission is verified.</p></div><div><Subtitles/><b>Subtitles made simple</b><p>Subtitle discovery will be connected separately.</p></div><div><Play/><b>Your library, your way</b><p>Keep favourites and continue watching.</p></div></section></main>
+    <footer><span className="brand"><span className="mark"><Clapperboard size={16}/></span>movie<span>finder</span></span><span>Open metadata preview · Download sources not connected</span></footer>
+    {selected && <div className="overlay" onClick={() => setSelected(null)}><section className="modal" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSelected(null)}><X/></button>{selected.poster && <img className="modal-poster" src={selected.poster} alt=""/>}<div className="modal-content"><small>{selected.year || 'Release year unavailable'} · {selected.genre}</small><h2>{selected.title}</h2><p>{selected.summary}</p><div className="status"><b>No verified free source found</b><p>MovieFinder has not confirmed an authorized free download for this title. This does not mean it is premium. We still need to check source permissions.</p><button onClick={() => {setSelected(null); trackEvent('download_source_check');}}><Search size={16}/> Check authorized sources</button></div><div className="subtitles"><b><Languages size={16}/> Subtitles</b><p>Subtitle availability has not been checked for this title yet.</p></div>{selected.sourceUrl && <a className="source-link" href={selected.sourceUrl} target="_blank" rel="noreferrer">View metadata source ↗</a>}<button className="save-wide" onClick={() => toggle(selected.id)}><Bookmark size={16}/> {saved.includes(selected.id) ? 'Saved to watchlist' : 'Add to watchlist'}</button></div></section></div>}
   </div>;
 }
