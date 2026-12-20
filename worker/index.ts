@@ -29,7 +29,6 @@ const ALLOWED_EVENTS = new Set([
 ]);
 const LICENSE_MARKERS = [
   "creativecommons.org/publicdomain/zero/1.0",
-  "creativecommons.org/publicdomain/mark/1.0",
   "creativecommons.org/licenses/by/4.0",
   "creativecommons.org/licenses/by-sa/4.0",
 ];
@@ -53,9 +52,24 @@ export function safeEqual(a: string, b: string): boolean {
 function normalizeLicense(value: unknown): string {
   return Array.isArray(value) ? value.map(String).join(" ") : String(value || "");
 }
-function isLicenseCandidate(value: string): boolean {
+export function isLicenseCandidateForTest(value: string): boolean {
   const normalized = value.toLowerCase().trim();
   return LICENSE_MARKERS.some(marker => normalized.includes(marker));
+}
+export function normalizeTitle(value: unknown): string {
+  return String(value || "")
+    .normalize("NFKD")
+    .replace(/[\\u0300-\\u036f]/g, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\\s+/g, " ");
+}
+export function isExactTitleMatch(query: unknown, candidate: unknown): boolean {
+  const wanted = normalizeTitle(query);
+  const found = normalizeTitle(candidate);
+  return wanted.length >= 2 && found === wanted;
 }
 export function safeVideoFiles(files: unknown[]): Array<{name:string;format:string;size_bytes:number|null}> {
   const found: Array<{name:string;format:string;size_bytes:number|null}> = [];
@@ -606,8 +620,10 @@ async function searchDownloadCandidates(url: URL) {
     const identifier = String(doc.identifier || "").trim();
     if (!identifier || seen.has(identifier.toLowerCase())) continue;
     seen.add(identifier.toLowerCase());
+    // Internet Archive full-text matching is broad. Only show exact normalized title matches.
+    if (!isExactTitleMatch(query, doc.title)) continue;
     const license = normalizeLicense(doc.licenseurl || doc.rights);
-    if (!isLicenseCandidate(license)) continue;
+    if (!isLicenseCandidateForTest(license)) continue;
     const metaResponse = await fetch(`https://archive.org/metadata/${encodeURIComponent(identifier)}`);
     if (!metaResponse.ok) continue;
     const metadata = await metaResponse.json() as any;
