@@ -16,6 +16,9 @@ MovieFinder is a mobile-first movie discovery and legal offline-viewing interfac
 - [ ] Live subtitle provider integration
 - [ ] User-file subtitle generation
 - [ ] Local media playback integration
+- [x] Anonymous usage-event collection foundation
+- [x] Private analytics dashboard at `/admin` (requires deployed/configured backend)
+- [ ] Persistent production database and authenticated admin accounts
 
 **Important:** The current catalogue and source statuses are demonstration data. No live movie-source, download, or subtitle-provider integration is connected yet. A `free` sample status is not a real download entitlement and the demo download action intentionally does not fetch a file.
 
@@ -37,6 +40,10 @@ Create a production build:
 ```bash
 npm run build
 ```
+
+## Usage analytics (early foundation)
+
+The frontend sends an allow-listed set of anonymous events to the FastAPI backend. Configure `VITE_API_BASE_URL` in the frontend environment to point to the deployed backend. The private dashboard is available at `/admin`; it requires the backend `ADMIN_API_TOKEN` and never embeds that secret in the public app bundle. The dashboard shows aggregate events, anonymous session counts, daily activity, and feature usage. Analytics are not operational until the backend is deployed and configured with persistent storage. Read `backend/README.md` for SQLite storage, privacy boundaries, and deployment notes.
 
 ## Planned integrations
 
