@@ -401,17 +401,19 @@ async function analytics(request: Request, env: Env) {
   return json({ status: "accepted" }, 202);
 }
 async function adminAnalytics(env: Env) {
-  const [total, sessions, events, days] = await Promise.all([
+  const [total, sessions, events, days, donations] = await Promise.all([
     env.DB.prepare("SELECT COUNT(*) AS count FROM usage_events").first<{count:number}>(),
     env.DB.prepare("SELECT COUNT(DISTINCT anonymous_session_id) AS count FROM usage_events WHERE anonymous_session_id IS NOT NULL").first<{count:number}>(),
     env.DB.prepare("SELECT event_name, COUNT(*) AS count FROM usage_events GROUP BY event_name ORDER BY count DESC").all<{event_name:string;count:number}>(),
     env.DB.prepare("SELECT date(created_at) AS day, COUNT(*) AS events FROM usage_events WHERE created_at >= datetime('now', '-30 days') GROUP BY date(created_at) ORDER BY day ASC").all<{day:string;events:number}>(),
+    env.DB.prepare("SELECT COUNT(*) AS successful_count, COALESCE(SUM(amount_minor), 0) AS total_minor, (SELECT COUNT(*) FROM donations WHERE payment_status='pending') AS pending_count FROM donations WHERE payment_status='success'").first<{successful_count:number;total_minor:number;pending_count:number}>(),
   ]);
   return json({
     total_events: Number(total?.count || 0),
     unique_anonymous_sessions: Number(sessions?.count || 0),
     events_by_name: events.results || [],
     daily_events: days.results || [],
+    donations: { successful_count: Number(donations?.successful_count || 0), total_ngn: Number(donations?.total_minor || 0) / 100, pending_count: Number(donations?.pending_count || 0) },
   });
 }
 async function rightsReviews(request: Request, env: Env) {
