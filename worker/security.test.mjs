@@ -18,6 +18,7 @@ class FakeD1 {
     this.rateCounts = new Map();
     this.securityEvents = [];
     this.writes = [];
+    this.feedback = [];
   }
   prepare(sql) {
     const db = this;
@@ -30,6 +31,8 @@ class FakeD1 {
           db.rateCounts.set(key, (db.rateCounts.get(key) || 0) + 1);
         } else if (sql.includes("INSERT INTO security_events")) {
           db.securityEvents.push(values);
+        } else if (sql.includes("INSERT INTO beta_feedback")) {
+          db.feedback.push(values);
         } else if (sql.includes("UPDATE donations")) {
           db.writes.push({ sql, values });
           if (db.donation && values.includes(db.donation.reference)) {
@@ -56,6 +59,35 @@ function env(overrides = {}) {
   return { DB: new FakeD1(), ...overrides };
 }
 
+
+test("public feedback accepts valid reports and stores them privately", async () => {
+  const db = new FakeD1();
+  const response = await worker.fetch(
+    new Request("https://example.test/api/v1/feedback", {
+      method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "192.0.2.20" },
+      body: JSON.stringify({ category: "bug", message: "The search results are not loading.", email: "tester@example.com" }),
+    }),
+    { DB: db, RATE_LIMIT_SALT: "test-only-salt" },
+  );
+  assert.equal(response.status, 201);
+  assert.equal(db.feedback.length, 1);
+  assert.deepEqual(db.feedback[0], ["bug", "The search results are not loading.", "tester@example.com"]);
+});
+
+test("public feedback rejects invalid categories, short messages and malformed emails", async () => {
+  for (const payload of [
+    { category: "admin", message: "This is a sufficiently long message." },
+    { category: "bug", message: "short" },
+    { category: "idea", message: "This is a sufficiently long message.", email: "not-an-email" },
+  ]) {
+    const response = await worker.fetch(
+      new Request("https://example.test/api/v1/feedback", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+      }), env(),
+    );
+    assert.equal(response.status, 422);
+  }
+});
 
 test("Cinemeta metadata mapping keeps IMDb identity, artwork and title-specific details", () => {
   const result = mapCinemetaMeta({
