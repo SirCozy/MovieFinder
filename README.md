@@ -17,10 +17,14 @@ MovieFinder is a mobile-first movie discovery and legal offline-viewing interfac
 - [ ] User-file subtitle generation
 - [ ] Local media playback integration
 - [x] Anonymous usage-event collection foundation
+- [x] Voluntary developer-support UI (checkout not yet enabled)
+- [x] Donation and sponsor-placement database schema (migration 0002; not yet applied to production D1)
+- [ ] Paystack checkout, server-side verification, and signed webhook handling
+- [ ] Sponsor campaign controls and live ad delivery
 - [x] Private analytics dashboard at `/admin` (requires deployed/configured backend)
 - [x] Persistent production database foundation (Cloudflare D1; Worker deployment still pending)\n- [ ] Authenticated admin accounts (current admin access uses a shared secret)
 
-**Important:** The Wikidata search endpoint and frontend integration are committed, but the latest repository changes still need to be deployed to the existing Cloudflare Worker before live search is available. Download availability, subtitle listings, and media playback are not yet connected. Metadata results never imply that a title is free to download.
+**Important:** The app is deployed on Cloudflare Workers. Recent repository changes still require a successful GitHub Actions deployment before they are considered live. Download availability, subtitle listings, and media playback are not yet connected. Metadata results never imply that a title is free to download. Developer support is currently a preview UI; no payments are collected. Sponsor placements are schema-only and no advertisements are being served.
 
 ## Tech stack
 
