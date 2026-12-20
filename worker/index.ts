@@ -528,8 +528,10 @@ async function sponsorPlacements(request: Request, env: Env): Promise<Response> 
   if (!/^[a-z0-9][a-z0-9_-]{1,39}$/.test(key)) return error("Placement key must be 2–40 lowercase letters, numbers, hyphens or underscores.", 422);
   if (name.length < 2 || name.length > 80 || label.length < 2 || label.length > 30) return error("Enter a valid sponsor name and label.", 422);
   if (!creative || !destination) return error("Creative and destination URLs must both use HTTPS.", 422);
-  if ((starts && Number.isNaN(Date.parse(starts))) || (ends && Number.isNaN(Date.parse(ends))) ||
-      (starts && ends && Date.parse(starts) >= Date.parse(ends))) return error("Enter valid dates. The end must be after the start.", 422);
+  if ((startsInput && !starts) || (endsInput && !ends) ||
+      (startsInput && endsInput && Date.parse(startsInput) >= Date.parse(endsInput))) {
+    return error("Enter valid dates. The end must be after the start.", 422);
+  }
   const enabled = body?.is_enabled === true ? 1 : 0;
   try {
     if (id !== null) {
