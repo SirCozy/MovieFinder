@@ -151,6 +151,12 @@ test("Internet Archive candidates must have an exact normalized title match", ()
   assert.equal(isExactTitleMatch("Doomsday", "Doomsday (2008)"), false);
 });
 
+test("title matching supports release-year disambiguation without fuzzy false positives", () => {
+  assert.equal(isExactTitleMatch("Doomsday", "Doomsday (2008)", "2008"), true);
+  assert.equal(isExactTitleMatch("Doomsday", "Doomsday (2008)", "2018"), false);
+  assert.equal(isExactTitleMatch("Doomsday", "Doomsday Returns (2008)", "2008"), false);
+});
+
 test("Public Domain Mark metadata alone is not treated as a license marker", () => {
   assert.equal(isLicenseCandidateForTest("https://creativecommons.org/publicdomain/mark/1.0/"), false);
   assert.equal(isLicenseCandidateForTest("https://creativecommons.org/publicdomain/zero/1.0/"), true);
