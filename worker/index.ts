@@ -199,6 +199,7 @@ const API_LIMITS: Record<string, { limit: number; windowSeconds: number }> = {
   catalog: { limit: 30, windowSeconds: 60 },
   downloads: { limit: 10, windowSeconds: 60 },
   analytics: { limit: 60, windowSeconds: 60 },
+  feedback: { limit: 5, windowSeconds: 3600 },
   sponsors: { limit: 60, windowSeconds: 60 },
   donations: { limit: 5, windowSeconds: 3600 },
   donationVerify: { limit: 10, windowSeconds: 60 },
@@ -1128,6 +1129,25 @@ async function analytics(request: Request, env: Env) {
   await env.DB.prepare("INSERT INTO usage_events (event_name, anonymous_session_id) VALUES (?, ?)").bind(eventName, session).run();
   return json({ status: "accepted" }, 202);
 }
+async function submitFeedback(request: Request, env: Env): Promise<Response> {
+  let payload: any;
+  try { payload = await request.json(); } catch { return error("Invalid JSON body.", 400); }
+  const category = String(payload?.category || "").trim();
+  const message = String(payload?.message || "").trim();
+  const emailInput = String(payload?.email || "").trim();
+  const email = emailInput || null;
+  if (!["bug", "idea", "general"].includes(category)) return error("Choose a valid feedback type.", 422);
+  if (message.length < 10 || message.length > 3000) return error("Feedback must be between 10 and 3,000 characters.", 422);
+  if (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return error("Enter a valid email address or leave it blank.", 422);
+  await env.DB.prepare("INSERT INTO beta_feedback (category, message, contact_email) VALUES (?, ?, ?)")
+    .bind(category, message, email).run();
+  return json({ status: "received", message: "Thanks. Your feedback has been sent to the MovieFinder team." }, 201);
+}
+async function adminFeedback(env: Env): Promise<Response> {
+  const rows = await env.DB.prepare("SELECT id, category, message, contact_email, status, created_at FROM beta_feedback ORDER BY created_at DESC LIMIT 100").all();
+  return json(rows.results || []);
+}
+
 async function adminAnalytics(env: Env) {
   const [total, sessions, events, days, donations] = await Promise.all([
     env.DB.prepare("SELECT COUNT(*) AS count FROM usage_events").first<{count:number}>(),
@@ -1244,6 +1264,7 @@ export default {
       : url.pathname === "/api/v1/subtitles/search" ? "downloads"
       : url.pathname === "/api/v1/subtitles/download" ? "downloads"
       : url.pathname === "/api/v1/analytics/events" ? "analytics"
+      : url.pathname === "/api/v1/feedback" ? "feedback"
       : url.pathname === "/api/v1/sponsors/active" ? "sponsors"
       : url.pathname === "/api/v1/donations/initialize" ? "donations"
       : url.pathname === "/api/v1/donations/verify" ? "donationVerify"
@@ -1259,6 +1280,7 @@ export default {
     if (url.pathname === "/api/v1/subtitles/search" && request.method === "GET") return searchOpenSubtitles(url, env);
     if (url.pathname === "/api/v1/subtitles/download" && request.method === "POST") return createSubtitleDownload(request, env);
     if (url.pathname === "/api/v1/analytics/events" && request.method === "POST") return analytics(request, env);
+    if (url.pathname === "/api/v1/feedback" && request.method === "POST") return submitFeedback(request, env);
     if (url.pathname === "/api/v1/donations/initialize" && request.method === "POST") return initializeDonation(request, env);
     if (url.pathname === "/api/v1/donations/verify" && request.method === "POST") return verifyDonation(request, env);
     if (url.pathname === "/api/v1/payments/paystack/webhook" && request.method === "POST") return paystackWebhook(request, env);
@@ -1268,7 +1290,8 @@ export default {
     if (url.pathname === "/api/v1/admin/auth/callback" && request.method === "GET") return finishGitHubLogin(request, env);
     if (url.pathname === "/api/v1/admin/auth/logout" && request.method === "POST") return endAdminSession(request, env);
     const adminRoute = url.pathname === "/api/v1/admin/sponsors" || url.pathname === "/api/v1/admin/security" ||
-      url.pathname === "/api/v1/admin/analytics" || url.pathname === "/api/v1/admin/rights-reviews";
+      url.pathname === "/api/v1/admin/analytics" || url.pathname === "/api/v1/admin/rights-reviews" ||
+      url.pathname === "/api/v1/admin/feedback";
     if (adminRoute) {
       if (oauthEnabled(env) && ["POST","DELETE","PUT","PATCH"].includes(request.method) && !validAdminOrigin(request, env)) return error("Invalid request origin.", 403);
       if (!oauthEnabled(env)) return error("GitHub administrator access is not configured.", 503);
@@ -1276,6 +1299,7 @@ export default {
       if (url.pathname === "/api/v1/admin/sponsors" && ["GET","POST","DELETE"].includes(request.method)) return sponsorPlacements(request, env);
       if (url.pathname === "/api/v1/admin/security" && request.method === "GET") return adminSecurity(env);
       if (url.pathname === "/api/v1/admin/analytics" && request.method === "GET") return adminAnalytics(env);
+      if (url.pathname === "/api/v1/admin/feedback" && request.method === "GET") return adminFeedback(env);
       if (url.pathname === "/api/v1/admin/rights-reviews" && ["GET","POST"].includes(request.method)) return rightsReviews(request, env);
       return error("Method not allowed.", 405);
     }
