@@ -1098,10 +1098,17 @@ async function searchDownloadCandidates(url: URL, env: Env) {
     ...(commons.status === "fulfilled" ? ["wikimedia_commons"] : []),
   ];
   if (!providers.length) return error("Download discovery providers are temporarily unavailable. Please try again.", 502);
+  const providerError = (result: PromiseSettledResult<unknown>) => result.status === "rejected"
+    ? String(result.reason instanceof Error ? result.reason.message : "Provider request failed.").slice(0, 160)
+    : null;
   return json({ providers, provider_status: {
     internet_archive: archive.status === "fulfilled" ? "available" : "unavailable",
     library_of_congress: loc.status === "fulfilled" ? "available" : "unavailable",
     wikimedia_commons: commons.status === "fulfilled" ? "available" : "unavailable",
+  }, provider_errors: {
+    internet_archive: providerError(archive),
+    library_of_congress: providerError(loc),
+    wikimedia_commons: providerError(commons),
   }, results, note: "Search matches are candidates, not permission to download. Direct download links appear only after a rights review confirms the exact file and license." });
 }
 async function analytics(request: Request, env: Env) {
