@@ -19,6 +19,9 @@ class FakeD1 {
     this.securityEvents = [];
     this.writes = [];
     this.feedback = [];
+    this.usageEvents = [];
+    this.filteredEvents = [];
+    this.traffic = [];
   }
   prepare(sql) {
     const db = this;
@@ -33,6 +36,12 @@ class FakeD1 {
           db.securityEvents.push(values);
         } else if (sql.includes("INSERT INTO beta_feedback")) {
           db.feedback.push(values);
+        } else if (sql.includes("INSERT INTO usage_events")) {
+          db.usageEvents.push(values);
+        } else if (sql.includes("INSERT INTO analytics_filtered_events")) {
+          db.filteredEvents.push(values);
+        } else if (sql.includes("INSERT INTO api_traffic_hourly")) {
+          db.traffic.push(values);
         } else if (sql.includes("UPDATE donations")) {
           db.writes.push({ sql, values });
           if (db.donation && values.includes(db.donation.reference)) {
@@ -72,6 +81,8 @@ test("public feedback accepts valid reports and stores them privately", async ()
   assert.equal(response.status, 201);
   assert.equal(db.feedback.length, 1);
   assert.deepEqual(db.feedback[0], ["bug", "The search results are not loading.", "tester@example.com"]);
+  assert.equal(db.traffic.length, 1);
+  assert.deepEqual(db.traffic[0], ["/api/v1/feedback", 1, 0]);
 });
 
 test("public feedback rejects invalid categories, short messages and malformed emails", async () => {
@@ -308,12 +319,34 @@ test("analytics rejects unapproved event names before writing", async () => {
     new Request("https://example.test/api/v1/analytics/events", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ event_name: "admin_escalation", anonymous_session_id: "session-1" }),
+      body: JSON.stringify({ event_name: "admin_escalation", anonymous_session_id: "550e8400-e29b-41d4-a716-446655440000" }),
     }),
     { DB: db },
   );
   assert.equal(response.status, 422);
   assert.equal(db.writes.length, 0);
+});
+
+test("analytics rejects non-UUID session identifiers", async () => {
+  const db = new FakeD1();
+  const response = await worker.fetch(new Request("https://example.test/api/v1/analytics/events", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ event_name: "page_view", anonymous_session_id: "session-1" }),
+  }), { DB: db });
+  assert.equal(response.status, 422);
+});
+
+test("analytics filters known link-preview bots without counting them as sessions", async () => {
+  const db = new FakeD1();
+  const response = await worker.fetch(new Request("https://example.test/api/v1/analytics/events", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "User-Agent": "WhatsApp/2.24 LinkPreview" },
+    body: JSON.stringify({ event_name: "page_view", anonymous_session_id: "550e8400-e29b-41d4-a716-446655440000" }),
+  }), { DB: db });
+  assert.equal(response.status, 202);
+  assert.equal((await response.json()).status, "ignored");
+  assert.equal(db.usageEvents.length, 0);
+  assert.equal(db.filteredEvents.length, 1);
 });
 
 test("payment verification rejects mismatched amount and does not mark donation successful", async () => {
