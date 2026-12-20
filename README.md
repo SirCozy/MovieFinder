@@ -11,7 +11,7 @@ MovieFinder is a mobile-first movie discovery and legal offline-viewing interfac
 - [x] Free / paid-only / no-verified-source messaging
 - [x] Quality-picker UI for sample authorized listings
 - [x] Subtitle language display (sample data)
-- [ ] Live movie metadata API integration
+- [x] Provider-independent movie and TV metadata search (Wikidata)
 - [ ] Live authorized-source adapters and download manager
 - [ ] Live subtitle provider integration
 - [ ] User-file subtitle generation
@@ -52,7 +52,7 @@ The production hosting target is Cloudflare Workers with Static Assets and D1. T
 - D1 schema: `migrations/0001_initial.sql` (the initial schema has already been applied to the connected D1 database)
 - Worker configuration: `cloudflare.config.ts`
 
-The Worker implements the current API contract for health, TMDB metadata search, conservative Internet Archive candidate discovery, anonymous usage events, and protected admin analytics/rights-review endpoints. It does not expose direct movie download URLs.
+The Worker implements health checks, open movie and TV metadata search through Wikidata, optional TMDB movie search (not currently used by the frontend), conservative Internet Archive candidate discovery, anonymous usage events, and protected admin analytics/rights-review endpoints. It does not expose direct movie download URLs.
 
 ### Connect GitHub for deployment
 
@@ -68,7 +68,7 @@ Cloudflare Workers Builds can then build and deploy each push to `main`. The Git
 
 After the Worker is created, add these as Worker secrets in its Settings, not as committed files:
 
-- `TMDB_API_KEY`: TMDB API Read Access Token. TMDB is metadata only.
+- `TMDB_API_KEY`: optional TMDB API Read Access Token. Not required for the current Wikidata-powered frontend.
 - `ADMIN_API_TOKEN`: a long, randomly generated secret used by the private `/admin` dashboard.
 
 Do not put either secret in `VITE_*` variables or commit them to GitHub. The frontend can use the same-origin API, so `VITE_API_BASE_URL` can remain empty.
