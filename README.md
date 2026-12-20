@@ -5,12 +5,12 @@ MovieFinder is a mobile-first movie discovery and legal offline-viewing interfac
 ## Current status
 
 - [x] Responsive dark cinema UI
-- [x] Search and genre matching against a clearly labelled sample catalogue
-- [x] Movie detail view
+- [x] Live movie and TV title search through Wikidata
+- [x] Search loading, empty, and error states
+- [x] Movie and TV detail view with metadata-source link
 - [x] Watchlist interactions
-- [x] Free / paid-only / no-verified-source messaging
-- [x] Quality-picker UI for sample authorized listings
-- [x] Subtitle language display (sample data)
+- [x] Conservative no-verified-free-source messaging
+- [ ] Verified download quality and subtitle listings
 - [x] Provider-independent movie and TV metadata search (Wikidata)
 - [ ] Live authorized-source adapters and download manager
 - [ ] Live subtitle provider integration
@@ -20,7 +20,7 @@ MovieFinder is a mobile-first movie discovery and legal offline-viewing interfac
 - [x] Private analytics dashboard at `/admin` (requires deployed/configured backend)
 - [x] Persistent production database foundation (Cloudflare D1; Worker deployment still pending)\n- [ ] Authenticated admin accounts (current admin access uses a shared secret)
 
-**Important:** The current catalogue and source statuses are demonstration data. No live movie-source, download, or subtitle-provider integration is connected yet. A `free` sample status is not a real download entitlement and the demo download action intentionally does not fetch a file.
+**Important:** Metadata search is live only after the updated Worker is deployed. Download availability, subtitle listings, and media playback are not yet connected. Metadata results never imply that a title is free to download.
 
 ## Tech stack
 
