@@ -354,7 +354,7 @@ test("Library of Congress film API returns candidates and sends identifiable JSO
       assert.equal(url.searchParams.get("fo"), "json");
       assert.equal(url.searchParams.get("at"), "results");
       const headers = new Headers(init.headers);
-      assert.match(headers.get("User-Agent") || "", /^MovieFinder\\/1\\.0/);
+      assert.ok((headers.get("User-Agent") || "").startsWith("MovieFinder/1.0"));
       assert.equal(headers.get("Accept"), "application/json");
       return new Response(JSON.stringify({ results: [{
         id: "https://www.loc.gov/item/2017600001/",
