@@ -730,7 +730,7 @@ function candidateVideoFiles(files: unknown[]): Array<{name:string;format:string
     return rank(b.quality)-rank(a.quality) || (b.size_bytes || 0)-(a.size_bytes || 0);
   });
 }
-async function searchInternetArchiveCandidates(query: string, year: string) {
+async function searchInternetArchiveCandidates(query: string, year: string, env: Env) {
   const search = new URL("https://archive.org/advancedsearch.php");
   const safeQuery = query.replace(/["\\\\]/g, " ").replace(/[():]/g, " ").trim();
   search.searchParams.set("q", `mediatype:movies AND title:("${safeQuery}")`);
@@ -754,13 +754,34 @@ async function searchInternetArchiveCandidates(query: string, year: string) {
     const metaResponse = await fetch(`https://archive.org/metadata/${encodeURIComponent(identifier)}`);
     if (!metaResponse.ok) continue;
     const metadata = await metaResponse.json() as any;
-    const files = candidateVideoFiles(metadata?.files || []);
+    let files = candidateVideoFiles(metadata?.files || []);
     if (!files.length) continue;
+    const review = await env.DB.prepare("SELECT evidence_json FROM rights_reviews WHERE source=? AND identifier=? AND review_status='approved' AND availability_status='free_verified'")
+      .bind("internet_archive", identifier).first<{evidence_json:string}>();
+    let approvedNames: string[] = [];
+    if (review?.evidence_json) {
+      try {
+        const evidence = JSON.parse(review.evidence_json);
+        if (evaluateRights(evidence).availability_status === "free_verified" && Array.isArray(evidence.approved_file_names)) {
+          approvedNames = evidence.approved_file_names.filter((name:unknown): name is string => typeof name === "string");
+        }
+      } catch { /* Invalid review evidence never grants download access. */ }
+    }
+    files = files.map(file => ({
+      ...file,
+      download_url: approvedNames.includes(file.name)
+        ? `https://archive.org/download/${encodeURIComponent(identifier)}/${file.name.split("/").map(encodeURIComponent).join("/")}`
+        : null,
+    }));
+    const verified = files.some(file => Boolean(file.download_url));
     results.push({
       source: "internet_archive", identifier, title: doc.title || identifier, year: doc.year || null,
-      license_metadata: license, license_review_status: "candidate_requires_human_review",
-      availability_status: "no_verified_free_source",
-      rights_note: "A matching video and license marker were found. Rights ownership and license applicability to this exact file still require review.",
+      license_metadata: license,
+      license_review_status: verified ? "approved" : "candidate_requires_human_review",
+      availability_status: verified ? "free_verified" : "no_verified_free_source",
+      rights_note: verified
+        ? "This specific file has passed MovieFinder's documented rights review."
+        : "A matching video and license marker were found. Rights ownership and license applicability to this exact file still require review.",
       files, source_page: `https://archive.org/details/${encodeURIComponent(identifier)}`,
     });
   }
@@ -789,12 +810,12 @@ async function searchLibraryOfCongressCandidates(query: string, year: string) {
       source_page: String(doc.id || doc.url || "https://www.loc.gov/film-and-videos/"),
     }));
 }
-async function searchDownloadCandidates(url: URL) {
+async function searchDownloadCandidates(url: URL, env: Env) {
   const query = (url.searchParams.get("query") || "").trim();
   const year = (url.searchParams.get("year") || "").trim();
   if (query.length < 2 || query.length > 120 || (year && !/^(18|19|20|21)\\d{2}$/.test(year))) return error("Enter a valid movie title and optional four-digit release year.", 422);
   const [archive, loc] = await Promise.allSettled([
-    searchInternetArchiveCandidates(query, year),
+    searchInternetArchiveCandidates(query, year, env),
     searchLibraryOfCongressCandidates(query, year),
   ]);
   const results = [
@@ -943,7 +964,7 @@ export default {
     if (url.pathname === "/api/v1/artwork" && request.method === "GET") return proxyArtwork(request);
     if (url.pathname === "/api/v1/catalog/search" && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchOpenCatalog(url)).catch(() => error("Search provider is temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/movies/search" && request.method === "GET") return searchMovies(url, env);
-    if (url.pathname === "/api/v1/download-candidates" && request.method === "GET") return searchDownloadCandidates(url);
+    if (url.pathname === "/api/v1/download-candidates" && request.method === "GET") return searchDownloadCandidates(url, env);
     if (url.pathname === "/api/v1/analytics/events" && request.method === "POST") return analytics(request, env);
     if (url.pathname === "/api/v1/donations/initialize" && request.method === "POST") return initializeDonation(request, env);
     if (url.pathname === "/api/v1/donations/verify" && request.method === "POST") return verifyDonation(request, env);
