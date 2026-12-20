@@ -12,7 +12,7 @@ type Security = {
   filtered_analytics:{client_type:string;count:number}[];
 };
 type DailyReport = { report_date:string; total_events:number; unique_sessions:number; api_total:number; api_not_blocked:number; api_rejected:number; rate_limit_blocks:number; unique_blocked_clients:number; filtered_automated_events:number; event_breakdown_json:string; created_at:string };
-type ReportsData = { lifetime:{total_events:number;unique_sessions:number}; daily_reports:DailyReport[] };
+type ReportsData = { daily_reports:DailyReport[] };
 type Analytics = {
   total_events: number;
   unique_anonymous_sessions: number;
@@ -204,11 +204,11 @@ export default function AdminDashboard() {
         <section className="admin-panel sponsor-admin">
           <div className="admin-panel-title"><div><CalendarDays/><h2>Reports &amp; history</h2></div><small>DAILY ARCHIVE · LAST 365 DAYS</small></div>
           <div className="security-summary">
-            <article><span>All-time events</span><strong>{(reports?.lifetime.total_events ?? data.total_events).toLocaleString()}</strong></article>
-            <article><span>All-time anonymous sessions</span><strong>{(reports?.lifetime.unique_sessions ?? data.unique_anonymous_sessions).toLocaleString()}</strong></article>
+            <article><span>Live lifetime events</span><strong>{data.total_events.toLocaleString()}</strong></article>
+            <article><span>Live lifetime anonymous sessions</span><strong>{data.unique_anonymous_sessions.toLocaleString()}</strong></article>
             <article><span>Archived days</span><strong>{reports?.daily_reports.length.toLocaleString() || "0"}</strong></article>
           </div>
-          <p className="admin-empty">Daily snapshots are saved automatically after each UTC day closes. The archive begins with the first successful scheduled snapshot after deployment. Older activity remains in the existing daily activity chart.</p>
+          <p className="admin-empty">Lifetime totals are live counts from the existing analytics ledger, including activity before this archive and the current day. Daily snapshots are immutable and begin after the first successful scheduled run; older daily activity remains in the existing chart.</p>
           <div className="sponsor-list">{reports?.daily_reports.length ? reports.daily_reports.map(item=><article key={item.report_date}><div><b>{item.report_date}</b><small>{item.total_events.toLocaleString()} events · {item.unique_sessions.toLocaleString()} sessions · {item.api_total.toLocaleString()} API requests</small><small>{item.rate_limit_blocks.toLocaleString()} rate-limit blocks · {item.filtered_automated_events.toLocaleString()} filtered automated events</small></div></article>) : <p className="admin-empty">No daily snapshots yet. The first report will be saved after the next UTC day closes.</p>}</div>
         </section>
 
