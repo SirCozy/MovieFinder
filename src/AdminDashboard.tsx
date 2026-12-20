@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Activity, BarChart3, CalendarDays, Heart, KeyRound, RefreshCw, Users, Megaphone, Trash2, ShieldAlert } from "lucide-react";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
+type RightsReview = { source:string; identifier:string; review_status:string; availability_status:string; created_at:string };
 type Sponsor = { id:number; placement_key:string; sponsor_name:string; label:string; creative_url:string; destination_url:string; is_enabled:number; starts_at:string|null; ends_at:string|null };
 type Security = { window:string; blocked_requests:number; unique_clients:number; by_endpoint:{endpoint:string;attempts:number;last_seen:string}[] };
 type Analytics = {
@@ -18,6 +19,10 @@ export default function AdminDashboard() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [sponsors, setSponsors] = useState<Sponsor[]>([]);
+  const [rightsReviews, setRightsReviews] = useState<RightsReview[]>([]);
+  const [rightsBusy, setRightsBusy] = useState(false);
+  const [rightsMessage, setRightsMessage] = useState("");
+  const [rightsDraft, setRightsDraft] = useState({source:"internet_archive",identifier:"",reviewer:"",rights_authority_evidence:"",license_text:"",file_inspection_note:"",approved_file_names:"",rights_confirmed:false,license_applies_to_file:false,attribution_reviewed:false});
   const [security, setSecurity] = useState<Security | null>(null);
   const [sponsorBusy, setSponsorBusy] = useState(false);
   const [sponsorMessage, setSponsorMessage] = useState("");
@@ -40,6 +45,9 @@ export default function AdminDashboard() {
       const securityResponse = await fetch(`${API_BASE}/api/v1/admin/security`);
       if (!securityResponse.ok) throw new Error("Usage and sponsor data loaded, but security monitoring could not be opened.");
       setSecurity(await securityResponse.json() as Security);
+      const rightsResponse = await fetch(`${API_BASE}/api/v1/admin/rights-reviews`);
+      if (!rightsResponse.ok) throw new Error("Usage data loaded, but rights-review records could not be opened.");
+      setRightsReviews(await rightsResponse.json() as RightsReview[]);
     } catch (err) { setData(null); setError(err instanceof Error ? err.message : "Could not load analytics."); }
     finally { setLoading(false); }
   }
@@ -59,6 +67,31 @@ export default function AdminDashboard() {
   async function logout() {
     await fetch(`${API_BASE}/api/v1/admin/auth/logout`, { method: "POST" });
     window.location.reload();
+  }
+
+
+  async function saveRightsReview(event: React.FormEvent) {
+    event.preventDefault(); setRightsBusy(true); setRightsMessage("");
+    try {
+      const evidence = {
+        reviewer: rightsDraft.reviewer.trim(),
+        rights_authority_evidence: rightsDraft.rights_authority_evidence.trim(),
+        license_text: rightsDraft.license_text.trim(),
+        file_inspection_note: rightsDraft.file_inspection_note.trim(),
+        reviewed_at: new Date().toISOString(),
+        rights_confirmed: rightsDraft.rights_confirmed,
+        license_applies_to_file: rightsDraft.license_applies_to_file,
+        attribution_reviewed: rightsDraft.attribution_reviewed,
+        approved_file_names: rightsDraft.approved_file_names.split("\n").map(name=>name.trim()).filter(Boolean),
+      };
+      const response=await fetch(`${API_BASE}/api/v1/admin/rights-reviews`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({source:rightsDraft.source,identifier:rightsDraft.identifier.trim(),evidence})});
+      const result=await response.json() as {detail?:string;availability_status?:string};
+      if(!response.ok) throw new Error(result.detail || "Could not save rights review.");
+      setRightsMessage(result.availability_status==="free_verified"?"Approved. Only the listed, reviewed files can now show direct download links.":"Saved as pending. Complete all evidence and confirmations before downloads can be enabled.");
+      const refreshed=await fetch(`${API_BASE}/api/v1/admin/rights-reviews`);
+      if(refreshed.ok) setRightsReviews(await refreshed.json() as RightsReview[]);
+    } catch(err) { setRightsMessage(err instanceof Error?err.message:"Could not save rights review."); }
+    finally { setRightsBusy(false); }
   }
 
   async function saveSponsor(event: React.FormEvent) {
@@ -141,6 +174,27 @@ export default function AdminDashboard() {
             <div className="admin-panel-title"><div><Activity/><h2>Feature usage</h2></div></div>
             {data.events_by_name.length ? <div className="event-chart">{data.events_by_name.map(item => <div className="event-row" key={item.event_name}><div><span>{item.event_name.replace(/_/g, " ")}</span><b>{item.count}</b></div><div className="bar-track"><i style={{width:`${Math.max(3, item.count / maxEvent * 100)}%`}}/></div></div>)}</div> : <p className="admin-empty">No events recorded yet.</p>}
           </article>
+        </section>
+
+
+        <section className="admin-panel sponsor-admin">
+          <div className="admin-panel-title"><div><ShieldAlert/><h2>Download rights reviews</h2></div><small>FILE-SPECIFIC APPROVAL</small></div>
+          <p className="admin-empty">Only approve a file after checking the actual rights holder or authoritative license, confirming that the license covers this exact file, and inspecting the media. Approval enables direct links only for the filenames entered below.</p>
+          <form className="sponsor-form" onSubmit={saveRightsReview}>
+            <label>Source<select value={rightsDraft.source} onChange={e=>setRightsDraft({...rightsDraft,source:e.target.value})}><option value="internet_archive">Internet Archive</option></select></label>
+            <label>Source identifier<input required value={rightsDraft.identifier} onChange={e=>setRightsDraft({...rightsDraft,identifier:e.target.value})} placeholder="Internet Archive identifier"/></label>
+            <label>Reviewer<input required value={rightsDraft.reviewer} onChange={e=>setRightsDraft({...rightsDraft,reviewer:e.target.value})}/></label>
+            <label>Rights-holder / authoritative evidence<textarea required value={rightsDraft.rights_authority_evidence} onChange={e=>setRightsDraft({...rightsDraft,rights_authority_evidence:e.target.value})} placeholder="Link or explanation establishing who owns the rights and their authority"/></label>
+            <label>Exact license text<textarea required value={rightsDraft.license_text} onChange={e=>setRightsDraft({...rightsDraft,license_text:e.target.value})}/></label>
+            <label>File inspection notes<textarea required value={rightsDraft.file_inspection_note} onChange={e=>setRightsDraft({...rightsDraft,file_inspection_note:e.target.value})}/></label>
+            <label>Approved video filenames (one exact filename per line)<textarea value={rightsDraft.approved_file_names} onChange={e=>setRightsDraft({...rightsDraft,approved_file_names:e.target.value})} placeholder="Only filenames actually inspected"/></label>
+            <label><input type="checkbox" checked={rightsDraft.rights_confirmed} onChange={e=>setRightsDraft({...rightsDraft,rights_confirmed:e.target.checked})}/> Rights authority confirmed</label>
+            <label><input type="checkbox" checked={rightsDraft.license_applies_to_file} onChange={e=>setRightsDraft({...rightsDraft,license_applies_to_file:e.target.checked})}/> License applies to the selected file(s)</label>
+            <label><input type="checkbox" checked={rightsDraft.attribution_reviewed} onChange={e=>setRightsDraft({...rightsDraft,attribution_reviewed:e.target.checked})}/> Attribution requirements reviewed</label>
+            <button className="admin-refresh" disabled={rightsBusy}>{rightsBusy?"Saving…":"Save rights review"}</button>
+          </form>
+          {rightsMessage && <p className="admin-empty">{rightsMessage}</p>}
+          <div className="sponsor-list">{rightsReviews.length?rightsReviews.slice(0,20).map((item,index)=><article key={item.source+item.identifier+index}><div><b>{item.identifier}</b><small>{item.source} · {item.availability_status} · {item.review_status}</small></div></article>):<p className="admin-empty">No rights reviews recorded yet.</p>}</div>
         </section>
 
         <section className="admin-panel sponsor-admin">
