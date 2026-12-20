@@ -42,13 +42,13 @@ const SECURITY_HEADERS = {
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: SECURITY_HEADERS });
 const error = (message: string, status: number) => json({ detail: message }, status);
 
-function safeEqual(a: string, b: string): boolean {
+export function safeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
 }
-function authorized(request: Request, env: Env): boolean {
+export function authorized(request: Request, env: Env): boolean {
   const expected = env.ADMIN_API_TOKEN || "";
   const supplied = request.headers.get("X-Admin-Token") || "";
   return Boolean(expected && supplied && safeEqual(expected, supplied));
@@ -60,7 +60,7 @@ function isLicenseCandidate(value: string): boolean {
   const normalized = value.toLowerCase().trim();
   return LICENSE_MARKERS.some(marker => normalized.includes(marker));
 }
-function safeVideoFiles(files: unknown[]): Array<{name:string;format:string;size_bytes:number|null}> {
+export function safeVideoFiles(files: unknown[]): Array<{name:string;format:string;size_bytes:number|null}> {
   const found: Array<{name:string;format:string;size_bytes:number|null}> = [];
   for (const raw of files) {
     if (!raw || typeof raw !== "object") continue;
@@ -74,7 +74,7 @@ function safeVideoFiles(files: unknown[]): Array<{name:string;format:string;size
   }
   return found;
 }
-function evaluateRights(evidence: Record<string, unknown>) {
+export function evaluateRights(evidence: Record<string, unknown>) {
   if (evidence.rejected === true) {
     return { availability_status: "no_verified_free_source", license_review_status: "rejected", missing_evidence: [] as string[] };
   }
@@ -161,7 +161,7 @@ async function paystackVerify(reference: string, env: Env): Promise<any | null> 
   const payload = await response.json() as any;
   return payload?.status === true ? payload.data : null;
 }
-async function markDonationVerified(reference: string, transaction: any, env: Env): Promise<boolean> {
+export async function markDonationVerified(reference: string, transaction: any, env: Env): Promise<boolean> {
   const row = await env.DB.prepare("SELECT amount_minor, currency, payment_status FROM donations WHERE provider_reference = ?")
     .bind(reference).first<{amount_minor:number;currency:string;payment_status:string}>();
   if (!row || row.payment_status === "failed") return false;
@@ -228,7 +228,7 @@ async function verifyDonation(request: Request, env: Env): Promise<Response> {
   }
   return json({ status: "success", message: "Donation verified. Thank you for supporting MovieFinder." });
 }
-async function paystackWebhook(request: Request, env: Env): Promise<Response> {
+export async function paystackWebhook(request: Request, env: Env): Promise<Response> {
   if (!env.PAYSTACK_SECRET_KEY) return error("Webhook is not configured.", 503);
   const signature = request.headers.get("x-paystack-signature") || "";
   const raw = await request.text();
