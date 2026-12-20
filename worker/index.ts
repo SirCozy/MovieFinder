@@ -41,6 +41,41 @@ const SECURITY_HEADERS = {
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
 };
 const json = (data: unknown, status = 200, extraHeaders: Record<string,string> = {}) => Response.json(data, { status, headers: { ...SECURITY_HEADERS, ...extraHeaders } });
+const ARTWORK_HOSTS = new Set(["images.metahub.space", "upload.wikimedia.org", "static.tvmaze.com", "image.tmdb.org", "images.unsplash.com"]);
+export function isAllowedArtworkUrl(value: unknown): boolean {
+  try {
+    const parsed = new URL(String(value || ""));
+    return parsed.protocol === "https:" && !parsed.username && !parsed.password && (!parsed.port || parsed.port === "443") && ARTWORK_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch { return false; }
+}
+async function cacheWorkerResponse(request: Request, ttlSeconds: number, producer: () => Promise<Response>): Promise<Response> {
+  const cache = (globalThis as any).caches?.default;
+  if (cache) { try { const hit = await cache.match(request); if (hit) return hit; } catch { /* Cache is optional. */ } }
+  const response = await producer();
+  if (!response.ok) return response;
+  const headers = new Headers(response.headers);
+  headers.set("Cache-Control", `public, max-age=${ttlSeconds}, s-maxage=${ttlSeconds}`);
+  headers.set("CDN-Cache-Control", `public, max-age=${ttlSeconds}`);
+  const cached = new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  if (cache) { try { await cache.put(request, cached.clone()); } catch { /* Cache is optional. */ } }
+  return cached;
+}
+async function proxyArtwork(request: Request): Promise<Response> {
+  const source = new URL(request.url).searchParams.get("url") || "";
+  if (!isAllowedArtworkUrl(source)) return error("Artwork host is not permitted.", 422);
+  return cacheWorkerResponse(request, 86400, async () => {
+    try {
+      const upstream = await fetch(source, { headers: { Accept: "image/avif,image/webp,image/png,image/jpeg" }, redirect: "follow" });
+      const finalUrl = upstream.url || source;
+      if (!upstream.ok || !isAllowedArtworkUrl(finalUrl)) return error("Artwork is temporarily unavailable.", 502);
+      const contentType = upstream.headers.get("Content-Type") || "";
+      if (!/^image\/(avif|webp|png|jpeg|gif)(;|$)/i.test(contentType)) return error("Artwork response was not an image.", 502);
+      const length = Number(upstream.headers.get("Content-Length") || 0);
+      if (length > 8 * 1024 * 1024) return error("Artwork image is too large.", 413);
+      return new Response(upstream.body, { status: 200, headers: { "Content-Type": contentType, "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=86400, s-maxage=86400" } });
+    } catch { return error("Artwork is temporarily unavailable.", 502); }
+  });
+}
 const error = (message: string, status: number) => json({ detail: message }, status);
 
 export function safeEqual(a: string, b: string): boolean {
@@ -435,6 +470,10 @@ async function searchOpenCatalog(url: URL) {
     "User-Agent": "MovieFinder/0.1 (open metadata search; contact via project repository)",
   };
   const cinemetaPromise = searchCinemetaCatalog(query, type);
+  const cinemetaResults = await cinemetaPromise;
+  // Keep the common search path fast: use the broad catalogue first and only
+  // call slower fallback providers when it has no matching metadata.
+  if (cinemetaResults.length) return json({ provider: "cinemeta", media_type: type, total_results: cinemetaResults.length, results: cinemetaResults }, 200);
   const searchResponse = await fetch(searchUrl, { headers });
   if (!searchResponse.ok) {
     const fallback = await cinemetaPromise;
@@ -629,44 +668,6 @@ async function searchOpenCatalog(url: URL) {
     }
   }
 
-
-  // Cinemeta is the primary broad movie/series catalogue; Wikidata and TVmaze
-  // remain supplemental sources. Metadata attribution is retained per result.
-  const cinemetaResults = await cinemetaPromise;
-  if (cinemetaResults.length) {
-    const wikidataByImdb = new Map(finalResults.filter((item: any) => item.imdb_id)
-      .map((item: any) => [String(item.imdb_id).toLowerCase(), item]));
-    const wikidataByTitleYear = new Map(finalResults.map((item: any) => [
-      `${normalizeTitle(item.title)}|${String(item.release_date || "").slice(0, 4)}`, item
-    ]));
-    const matched = new Set<string>();
-    const primary = cinemetaResults.map((cinema: any) => {
-      const year = String(cinema.release_date || "").slice(0, 4);
-      const match = wikidataByImdb.get(String(cinema.imdb_id).toLowerCase())
-        || wikidataByTitleYear.get(`${normalizeTitle(cinema.title)}|${year}`)
-        || finalResults.find((item: any) => normalizeTitle(item.title) === normalizeTitle(cinema.title));
-      if (!match) return cinema;
-      matched.add(String(match.id));
-      return {
-        ...match,
-        ...cinema,
-        id: match.id,
-        source: match.source === "tvmaze" ? "cinemeta+tvmaze" : "cinemeta+wikidata",
-        overview: cinema.overview || match.overview || "",
-        genre: cinema.genre || match.genre || "",
-        poster_url: cinema.poster_url || match.poster_url || null,
-        artwork_source: match.artwork_source || null,
-        imdb_rating: cinema.imdb_rating || null,
-        runtime: cinema.runtime || null,
-        director: cinema.director || null,
-        cast: cinema.cast || [],
-        source_url: cinema.source_url || match.source_url,
-      };
-    });
-    const supplemental = finalResults.filter((item: any) => !matched.has(String(item.id))
-      && !primary.some((entry: any) => normalizeTitle(entry.title) === normalizeTitle(item.title)));
-    finalResults = [...primary, ...supplemental];
-  }
 
   const queryKey = normalizeTitle(query);
   const relevance = (title: string) => {
@@ -885,7 +886,8 @@ export default {
       const limited = await enforceApiLimit(request, env, rateBucket);
       if (limited) return limited;
     }
-    if (url.pathname === "/api/v1/catalog/search" && request.method === "GET") return searchOpenCatalog(url).catch(() => error("Search provider is temporarily unavailable. Please try again.", 502));
+    if (url.pathname === "/api/v1/artwork" && request.method === "GET") return proxyArtwork(request);
+    if (url.pathname === "/api/v1/catalog/search" && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchOpenCatalog(url)).catch(() => error("Search provider is temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/movies/search" && request.method === "GET") return searchMovies(url, env);
     if (url.pathname === "/api/v1/download-candidates" && request.method === "GET") return searchDownloadCandidates(url);
     if (url.pathname === "/api/v1/analytics/events" && request.method === "POST") return analytics(request, env);
