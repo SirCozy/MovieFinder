@@ -67,6 +67,24 @@ test("admin authorization requires a configured matching token", () => {
   assert.equal(authorized(request, {}), false);
 });
 
+test("GitHub OAuth mode disables the legacy admin token", async () => {
+  const runtime = env({
+    ADMIN_API_TOKEN: "old-token",
+    GITHUB_OAUTH_CLIENT_ID: "github-client-id",
+    GITHUB_OAUTH_CLIENT_SECRET: "github-client-secret",
+    ADMIN_GITHUB_USERNAME: "sircozy",
+  });
+  const response = await worker.fetch(
+    new Request("https://example.test/api/v1/admin/security", {
+      headers: { "X-Admin-Token": "old-token" },
+    }),
+    runtime,
+  );
+  assert.equal(response.status, 401);
+  const status = await worker.fetch(new Request("https://example.test/api/v1/admin/auth/status"), runtime);
+  assert.deepEqual(await status.json(), { mode: "github", authenticated: false, username: null });
+});
+
 test("private Internet Archive files are never exposed, including boolean private flags", () => {
   const files = safeVideoFiles([
     { name: "public.mp4", format: "MPEG4", size: "1000" },
