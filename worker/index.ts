@@ -17,6 +17,8 @@ interface Env {
   DB: D1Database;
   TMDB_API_KEY?: string;
   ADMIN_API_TOKEN?: string;
+  PAYSTACK_SECRET_KEY?: string;
+  APP_BASE_URL?: string;
 }
 const ALLOWED_EVENTS = new Set([
   "page_view", "movie_search", "movie_open", "watchlist_add",
@@ -79,6 +81,120 @@ function evaluateRights(evidence: Record<string, unknown>) {
     return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: missing };
   }
   return { availability_status: "free_verified", license_review_status: "approved", missing_evidence: [] as string[] };
+}
+
+
+const DONATION_MIN_KOBO = 50000;
+const DONATION_MAX_KOBO = 50000000;
+const PAYSTACK_API = "https://api.paystack.co";
+
+async function sha256(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+async function rateLimitDonation(request: Request, env: Env): Promise<boolean> {
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  const key = await sha256(ip);
+  await env.DB.prepare(`INSERT INTO donation_rate_limits (ip_hash, window_started_at, request_count)
+    VALUES (?, datetime('now'), 1)
+    ON CONFLICT(ip_hash) DO UPDATE SET
+      request_count = CASE WHEN window_started_at <= datetime('now', '-1 hour') THEN 1 ELSE request_count + 1 END,
+      window_started_at = CASE WHEN window_started_at <= datetime('now', '-1 hour') THEN datetime('now') ELSE window_started_at END`)
+    .bind(key).run();
+  const row = await env.DB.prepare("SELECT request_count FROM donation_rate_limits WHERE ip_hash = ?").bind(key).first<{request_count:number}>();
+  return Number(row?.request_count || 0) <= 5;
+}
+async function paystackVerify(reference: string, env: Env): Promise<any | null> {
+  const response = await fetch(`${PAYSTACK_API}/transaction/verify/${encodeURIComponent(reference)}`, {
+    headers: { Authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}`, Accept: "application/json" },
+  });
+  if (!response.ok) return null;
+  const payload = await response.json() as any;
+  return payload?.status === true ? payload.data : null;
+}
+async function markDonationVerified(reference: string, transaction: any, env: Env): Promise<boolean> {
+  const row = await env.DB.prepare("SELECT amount_minor, currency, payment_status FROM donations WHERE provider_reference = ?")
+    .bind(reference).first<{amount_minor:number;currency:string;payment_status:string}>();
+  if (!row) return false;
+  if (transaction?.status !== "success" || Number(transaction.amount) !== Number(row.amount_minor) ||
+      String(transaction.currency || "").toUpperCase() !== row.currency ||
+      String(transaction.reference || "") !== reference) return false;
+  await env.DB.prepare(`UPDATE donations SET payment_status='success', provider_transaction_id=?,
+    verified_at=COALESCE(verified_at, CURRENT_TIMESTAMP), updated_at=CURRENT_TIMESTAMP
+    WHERE provider_reference=? AND payment_status='pending'`)
+    .bind(String(transaction.id), reference).run();
+  return true;
+}
+async function initializeDonation(request: Request, env: Env): Promise<Response> {
+  if (!env.PAYSTACK_SECRET_KEY) return error("Donations are not enabled yet. Please try again later.", 503);
+  if (!await rateLimitDonation(request, env)) return error("Too many donation attempts. Please try again later.", 429);
+  let body: any;
+  try { body = await request.json(); } catch { return error("Invalid JSON body.", 400); }
+  const email = String(body?.email || "").trim().toLowerCase();
+  const amountNaira = Number(body?.amount);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return error("Enter a valid email address for your payment receipt.", 422);
+  if (!Number.isInteger(amountNaira) || amountNaira * 100 < DONATION_MIN_KOBO || amountNaira * 100 > DONATION_MAX_KOBO) {
+    return error("Donation amount must be between ₦500 and ₦500,000.", 422);
+  }
+  const reference = `mf_${crypto.randomUUID().replace(/-/g, "")}`;
+  const amountMinor = amountNaira * 100;
+  await env.DB.prepare(`INSERT INTO donations (provider, provider_reference, amount_minor, currency, donor_email, payment_status)
+    VALUES ('paystack', ?, ?, 'NGN', ?, 'pending')`).bind(reference, amountMinor, email).run();
+  const callbackUrl = `${(env.APP_BASE_URL || new URL(request.url).origin).replace(/\/$/, "")}/?donation=verify`;
+  try {
+    const response = await fetch(`${PAYSTACK_API}/transaction/initialize`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}`, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ email, amount: amountMinor, currency: "NGN", reference, callback_url: callbackUrl,
+        metadata: { app: "MovieFinder", purpose: "voluntary_developer_support" } }),
+    });
+    const payload = await response.json() as any;
+    if (!response.ok || payload?.status !== true || !payload?.data?.authorization_url) {
+      await env.DB.prepare("UPDATE donations SET payment_status='failed', updated_at=CURRENT_TIMESTAMP WHERE provider_reference=? AND payment_status='pending'").bind(reference).run();
+      return error("Paystack could not start checkout. Please try again.", 502);
+    }
+    return json({ authorization_url: payload.data.authorization_url, reference }, 201);
+  } catch {
+    await env.DB.prepare("UPDATE donations SET payment_status='failed', updated_at=CURRENT_TIMESTAMP WHERE provider_reference=? AND payment_status='pending'").bind(reference).run();
+    return error("Payment provider is temporarily unavailable.", 502);
+  }
+}
+async function verifyDonation(request: Request, env: Env): Promise<Response> {
+  if (!env.PAYSTACK_SECRET_KEY) return error("Donations are not enabled yet.", 503);
+  let body: any;
+  try { body = await request.json(); } catch { return error("Invalid JSON body.", 400); }
+  const reference = String(body?.reference || "").trim();
+  if (!/^mf_[a-f0-9]{32}$/.test(reference)) return error("Invalid payment reference.", 422);
+  const row = await env.DB.prepare("SELECT payment_status FROM donations WHERE provider_reference=?").bind(reference).first<{payment_status:string}>();
+  if (!row) return error("Donation reference was not found.", 404);
+  if (row.payment_status === "success") return json({ status: "success", message: "Donation verified. Thank you for supporting MovieFinder." });
+  const transaction = await paystackVerify(reference, env);
+  if (!transaction) return error("Payment status could not be confirmed yet. Please retry shortly.", 502);
+  if (!await markDonationVerified(reference, transaction, env)) {
+    if (transaction.status === "failed" || transaction.status === "abandoned") {
+      await env.DB.prepare("UPDATE donations SET payment_status='failed', updated_at=CURRENT_TIMESTAMP WHERE provider_reference=? AND payment_status='pending'").bind(reference).run();
+      return json({ status: "failed", message: "The payment was not completed." });
+    }
+    return error("Payment has not been confirmed as successful.", 409);
+  }
+  return json({ status: "success", message: "Donation verified. Thank you for supporting MovieFinder." });
+}
+async function paystackWebhook(request: Request, env: Env): Promise<Response> {
+  if (!env.PAYSTACK_SECRET_KEY) return error("Webhook is not configured.", 503);
+  const signature = request.headers.get("x-paystack-signature") || "";
+  const raw = await request.text();
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.PAYSTACK_SECRET_KEY), { name: "HMAC", hash: "SHA-512" }, false, ["sign"]);
+  const digest = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw));
+  const expected = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+  if (!signature || !safeEqual(signature.toLowerCase(), expected)) return error("Invalid webhook signature.", 401);
+  let event: any;
+  try { event = JSON.parse(raw); } catch { return error("Invalid webhook payload.", 400); }
+  if (event?.event === "charge.success" && event?.data?.reference) {
+    const reference = String(event.data.reference);
+    const transaction = await paystackVerify(reference, env);
+    if (transaction) await markDonationVerified(reference, transaction, env);
+  }
+  return json({ received: true });
 }
 
 function escapeSparql(value: string): string {
@@ -329,6 +445,9 @@ export default {
     if (url.pathname === "/api/v1/movies/search" && request.method === "GET") return searchMovies(url, env);
     if (url.pathname === "/api/v1/download-candidates" && request.method === "GET") return searchDownloadCandidates(url);
     if (url.pathname === "/api/v1/analytics/events" && request.method === "POST") return analytics(request, env);
+    if (url.pathname === "/api/v1/donations/initialize" && request.method === "POST") return initializeDonation(request, env);
+    if (url.pathname === "/api/v1/donations/verify" && request.method === "POST") return verifyDonation(request, env);
+    if (url.pathname === "/api/v1/payments/paystack/webhook" && request.method === "POST") return paystackWebhook(request, env);
     if (url.pathname === "/api/v1/admin/analytics" && request.method === "GET") {
       if (!env.ADMIN_API_TOKEN) return error("Admin access is not configured.", 503);
       if (!authorized(request, env)) return error("Invalid admin token.", 401);
