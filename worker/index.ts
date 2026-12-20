@@ -251,11 +251,11 @@ async function finishGitHubLogin(request: Request, env: Env): Promise<Response> 
   await env.DB.prepare("INSERT INTO admin_sessions (token_hash, github_login, expires_at) VALUES (?, ?, unixepoch() + 28800)")
     .bind(await sha256(session), login).run();
   const destination = `${(env.APP_BASE_URL || url.origin).replace(/\/$/, "")}/admin`;
-  return new Response(null, { status: 302, headers: {
-    Location: destination,
-    "Set-Cookie": [clearState, cookieHeader("mf_admin_session", session, 28800)].join(", "),
-    ...SECURITY_HEADERS,
-  }});
+  const headers = new Headers(SECURITY_HEADERS);
+  headers.set("Location", destination);
+  headers.append("Set-Cookie", clearState);
+  headers.append("Set-Cookie", cookieHeader("mf_admin_session", session, 28800));
+  return new Response(null, { status: 302, headers });
 }
 async function endAdminSession(request: Request, env: Env): Promise<Response> {
   if (!validAdminOrigin(request, env)) return error("Invalid request origin.", 403);
