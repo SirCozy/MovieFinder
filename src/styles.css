@@ -134,3 +134,14 @@
 .subtitle-result>p{margin:5px 0 9px;font-size:10px;color:#aaa}
 .subtitle-result button{width:100%;margin:8px 0 0}
 .subtitle-result .source-link{margin-top:8px}
+
+
+/* Required TMDB attribution in the app's credits section */
+.tmdb-credit{position:relative;color:#a8a8b2;font-size:10px}
+.tmdb-credit summary{cursor:pointer;list-style:none;text-decoration:underline;text-underline-offset:3px}
+.tmdb-credit summary::-webkit-details-marker{display:none}
+.tmdb-credit-content{position:absolute;right:0;bottom:24px;z-index:6;width:min(260px,80vw);padding:14px;background:#11131c;border:1px solid #383844;border-radius:8px;box-shadow:0 8px 28px #0009}
+.tmdb-credit-content a{display:inline-flex;align-items:center}
+.tmdb-credit-content img{display:block;width:86px;height:auto}
+.tmdb-credit-content p{margin:10px 0 0;color:#c4c4cc;font-size:10px;line-height:1.5}
+@media(max-width:700px){footer{flex-wrap:wrap}.tmdb-credit-content{right:auto;left:0}}
