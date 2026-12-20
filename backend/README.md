@@ -21,6 +21,14 @@ copy .env.example .env
 uvicorn app.main:app --reload
 ```
 
+## Tests
+
+From the `backend` directory, run:
+
+```bash
+python -m unittest discover -s tests
+```
+
 ## Rights and safety boundary
 
 TMDB is used for catalogue metadata only. It does not establish download rights.
