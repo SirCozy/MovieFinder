@@ -389,7 +389,7 @@ async function searchOpenCatalog(url: URL) {
   const entitiesUrl = new URL("https://www.wikidata.org/w/api.php");
   entitiesUrl.searchParams.set("action", "wbgetentities");
   entitiesUrl.searchParams.set("ids", ids.join("|"));
-  entitiesUrl.searchParams.set("props", "claims|labels");
+  entitiesUrl.searchParams.set("props", "claims|labels|sitelinks");
   entitiesUrl.searchParams.set("languages", "en");
   entitiesUrl.searchParams.set("format", "json");
   const entitiesResponse = await fetch(entitiesUrl, { headers });
@@ -472,7 +472,38 @@ async function searchOpenCatalog(url: URL) {
     return score(aTitle) - score(bTitle) || aTitle.localeCompare(bTitle);
   });
 
-  return json({ provider: "wikidata", media_type: type, total_results: results.length, results }, 200);
+  // Wikidata often has no film artwork. Use the linked English Wikipedia page
+  // as a secondary source for a thumbnail and a fuller summary where available.
+  // Keep this bounded so one search cannot fan out into dozens of external calls.
+  const enrichedResults = await Promise.all(results.slice(0, 12).map(async (item: any) => {
+    const wikiTitle = entitiesPayload?.entities?.[item.id]?.sitelinks?.enwiki?.title;
+    if (typeof wikiTitle !== "string" || !wikiTitle.trim() || (item.poster_url && item.overview)) return item;
+    try {
+      const summaryUrl = new URL(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(wikiTitle)}`);
+      const summaryResponse = await fetch(summaryUrl, {
+        headers: { Accept: "application/json", "User-Agent": "MovieFinder/0.1 (open metadata search; contact via project repository)" },
+      });
+      if (!summaryResponse.ok) return item;
+      const summary = await summaryResponse.json() as any;
+      const thumbnail = typeof summary?.thumbnail?.source === "string" ? summary.thumbnail.source : null;
+      const extract = typeof summary?.extract === "string" ? summary.extract : "";
+      const articleUrl = typeof summary?.content_urls?.desktop?.page === "string"
+        ? summary.content_urls.desktop.page
+        : `https://en.wikipedia.org/wiki/${encodeURIComponent(wikiTitle.replace(/ /g, "_"))}`;
+      return {
+        ...item,
+        overview: item.overview || extract,
+        poster_url: item.poster_url || thumbnail,
+        artwork_source: item.artwork_source || (thumbnail ? articleUrl : null),
+        wikipedia_url: articleUrl,
+      };
+    } catch {
+      return item;
+    }
+  }));
+  const finalResults = [...enrichedResults, ...results.slice(12)];
+
+  return json({ provider: "wikidata", media_type: type, total_results: finalResults.length, results: finalResults }, 200);
 }
 async function searchMovies(url: URL, env: Env) {
   const query = (url.searchParams.get("query") || "").trim();
