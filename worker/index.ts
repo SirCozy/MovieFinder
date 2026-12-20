@@ -460,10 +460,50 @@ export async function paystackWebhook(request: Request, env: Env): Promise<Respo
 function escapeSparql(value: string): string {
   return Array.from(value, ch => ch === String.fromCharCode(92) ? String.fromCharCode(92, 92) : ch === String.fromCharCode(34) ? String.fromCharCode(92, 34) : (ch === String.fromCharCode(10) || ch === String.fromCharCode(13) || ch === String.fromCharCode(9)) ? " " : ch).join("");
 }
-async function searchOpenCatalog(url: URL) {
+async function searchTMDBCatalog(query: string, type: "movie" | "tv", env: Env) {
+  if (!env.TMDB_API_KEY) return null;
+  const endpoint = new URL(`https://api.themoviedb.org/3/search/${type}`);
+  endpoint.searchParams.set("query", query);
+  endpoint.searchParams.set("include_adult", "false");
+  endpoint.searchParams.set("language", "en-US");
+  endpoint.searchParams.set("page", "1");
+  const response = await fetch(endpoint, {
+    headers: { Accept: "application/json", Authorization: `Bearer ${env.TMDB_API_KEY}` },
+  });
+  if (!response.ok) return error("TMDB search is temporarily unavailable. Please try again.", 502);
+  const payload = await response.json() as Record<string, any>;
+  const results = (Array.isArray(payload.results) ? payload.results : []).map((item: Record<string, any>) => {
+    const title = String(type === "tv" ? item.name || item.original_name || "" : item.title || item.original_title || "").trim();
+    const releaseDate = type === "tv" ? item.first_air_date : item.release_date;
+    const posterPath = typeof item.poster_path === "string" && /^\\/[A-Za-z0-9_./-]+$/.test(item.poster_path)
+      ? item.poster_path : null;
+    const rating = Number(item.vote_average);
+    return {
+      id: `tmdb-${type}-${item.id}`,
+      tmdb_id: item.id,
+      imdb_id: null,
+      title: title || "Untitled",
+      overview: String(item.overview || ""),
+      release_date: typeof releaseDate === "string" && /^\\d{4}-\\d{2}-\\d{2}$/.test(releaseDate) ? releaseDate : null,
+      genre: type === "movie" ? "Movie" : "TV show",
+      poster_url: posterPath ? `https://image.tmdb.org/t/p/w500${posterPath}` : null,
+      source: "tmdb",
+      source_url: `https://www.themoviedb.org/${type}/${item.id}`,
+      artwork_source: null,
+      imdb_rating: Number.isFinite(rating) && rating > 0 ? rating.toFixed(1) : null,
+      runtime: null,
+      director: null,
+      cast: [],
+      media_type: type,
+    };
+  }).filter((item: any) => item.title !== "Untitled");
+  return json({ provider: "tmdb", media_type: type, page: payload.page || 1, total_results: payload.total_results || 0, total_pages: payload.total_pages || 0, results });
+}
+async function searchOpenCatalog(url: URL, env: Env) {
   const query = (url.searchParams.get("query") || "").trim();
   const type = url.searchParams.get("type") === "tv" ? "tv" : "movie";
   if (query.length < 2 || query.length > 100) return error("Query must contain 2 to 100 characters.", 422);
+  if (env.TMDB_API_KEY) return searchTMDBCatalog(query, type, env);
 
   // Use Wikidata's public MediaWiki API directly. The old SPARQL MWAPI
   // service is not supported by the current Wikidata Query Service.
@@ -1110,7 +1150,7 @@ export default {
       if (limited) return limited;
     }
     if (url.pathname === "/api/v1/artwork" && request.method === "GET") return proxyArtwork(request);
-    if (url.pathname === "/api/v1/catalog/search" && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchOpenCatalog(url)).catch(() => error("Search provider is temporarily unavailable. Please try again.", 502));
+    if (url.pathname === "/api/v1/catalog/search" && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchOpenCatalog(url, env)).catch(() => error("Search provider is temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/movies/search" && request.method === "GET") return searchMovies(url, env);
     if (url.pathname === "/api/v1/download-candidates" && request.method === "GET") return searchDownloadCandidates(url, env);
     if (url.pathname === "/api/v1/subtitles/search" && request.method === "GET") return searchOpenSubtitles(url, env);
