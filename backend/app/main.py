@@ -6,6 +6,7 @@ from app.config import settings
 from app.providers.internet_archive import InternetArchiveProvider
 from app.providers.tmdb import ProviderNotConfiguredError, TMDBProvider
 from app.schemas import DownloadCandidateResponse, MovieSearchResponse
+from app.verification import deduplicate_candidates
 
 app = FastAPI(title="MovieFinder API", version="0.2.0")
 app.add_middleware(
@@ -46,7 +47,7 @@ async def search_download_candidates(
 ) -> DownloadCandidateResponse:
     try:
         candidates = await archive_provider.search_candidates(query.strip())
-        return DownloadCandidateResponse(results=candidates)
+        return DownloadCandidateResponse(results=deduplicate_candidates(candidates))
     except httpx.HTTPStatusError as exc:
         raise HTTPException(status_code=502, detail="Internet Archive returned an error.") from exc
     except httpx.RequestError as exc:
