@@ -1,26 +1,30 @@
 # MovieFinder API
 
-FastAPI backend foundation. It currently provides a health endpoint and a TMDB movie-metadata search adapter.
+FastAPI backend foundation.
+
+## Current endpoints
+
+- `GET /health` — service health.
+- `GET /api/v1/movies/search?query=Inception` — movie metadata from TMDB.
+- `GET /api/v1/download-candidates?query=Night%20of%20the%20Living%20Dead` — possible Internet Archive downloads with explicit allow-listed license metadata.
 
 ## Run locally
 
 ```bash
 cd backend
 python -m venv .venv
-# Windows: .venv\\Scripts\\activate
+# Windows CMD: .venv\\Scripts\\activate
 # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-copy .env.example .env  # Windows CMD; use cp on macOS/Linux
+copy .env.example .env
 # Add your TMDB API read access token to .env
 uvicorn app.main:app --reload
 ```
 
-- Health: `GET /health`
-- Search: `GET /api/v1/movies/search?query=Inception`
-- API docs: `/docs`
+## Rights and safety boundary
 
-## Important boundaries
+TMDB is used for catalogue metadata only. It does not establish download rights.
 
-TMDB is used for catalogue metadata only. It does not tell us whether a movie can legally be downloaded for free. Download availability must come from a separate source adapter that verifies item-level permission/license evidence before enabling a download.
+The Internet Archive adapter is deliberately conservative. It only returns items whose metadata contains an allow-listed public-domain/Creative Commons license marker and whose metadata lists a supported video file. It still labels every result `candidate_requires_human_review` and `no_verified_free_source`. Repository metadata is user-supplied and may be incomplete or incorrect. We must inspect item-level rights, license scope, attribution requirements, uploader authority, and the actual file before marking anything `free_verified`.
 
-Do not commit `.env` or API credentials. Configure `TMDB_API_KEY` as a server-side secret when deploying.
+Never bypass DRM, paywalls, premium restrictions, or copyright controls. A reachable file URL is not proof of permission.
