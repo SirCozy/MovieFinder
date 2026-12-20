@@ -89,6 +89,7 @@ class InternetArchiveProvider:
                     continue
 
                 candidates.append({
+                    "source": "internet_archive",
                     "identifier": identifier,
                     "title": doc.get("title") or identifier,
                     "year": doc.get("year"),
