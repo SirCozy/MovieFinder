@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { Activity, BarChart3, CalendarDays, Heart, KeyRound, RefreshCw, Users, Megaphone, Trash2 } from "lucide-react";
+import { Activity, BarChart3, CalendarDays, Heart, KeyRound, RefreshCw, Users, Megaphone, Trash2, ShieldAlert } from "lucide-react";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 type Sponsor = { id:number; placement_key:string; sponsor_name:string; label:string; creative_url:string; destination_url:string; is_enabled:number; starts_at:string|null; ends_at:string|null };
+type Security = { window:string; blocked_requests:number; unique_clients:number; by_endpoint:{endpoint:string;attempts:number;last_seen:string}[] };
 type Analytics = {
   total_events: number;
   unique_anonymous_sessions: number;
@@ -18,6 +19,7 @@ export default function AdminDashboard() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [sponsors, setSponsors] = useState<Sponsor[]>([]);
+  const [security, setSecurity] = useState<Security | null>(null);
   const [sponsorBusy, setSponsorBusy] = useState(false);
   const [sponsorMessage, setSponsorMessage] = useState("");
   const [sponsorDraft, setSponsorDraft] = useState({ placement_key:"home-feed", sponsor_name:"", creative_url:"", destination_url:"", starts_at:"", ends_at:"" });
@@ -44,6 +46,9 @@ export default function AdminDashboard() {
       if (!sponsorResponse.ok) throw new Error("Analytics loaded, but sponsor management could not be opened.");
       const sponsorData = await sponsorResponse.json() as { placements:Sponsor[] };
       setSponsors(sponsorData.placements || []);
+      const securityResponse = await fetch(`${API_BASE}/api/v1/admin/security`, { headers: { "X-Admin-Token": secret } });
+      if (!securityResponse.ok) throw new Error("Usage and sponsor data loaded, but security monitoring could not be opened.");
+      setSecurity(await securityResponse.json() as Security);
       setToken(secret);
       sessionStorage.setItem("mf_admin_token", secret);
     } catch (err) {
@@ -116,6 +121,15 @@ export default function AdminDashboard() {
           <article><Users/><span>Anonymous sessions</span><strong>{data.unique_anonymous_sessions.toLocaleString()}</strong></article>
           <article><CalendarDays/><span>Days with activity</span><strong>{data.daily_events.length}</strong></article>
           <article><Heart/><span>Verified support (NGN)</span><strong>₦{(data.donations?.total_ngn || 0).toLocaleString("en-NG")}</strong><small>{data.donations?.successful_count || 0} successful · {data.donations?.pending_count || 0} pending</small></article>
+        </section>
+        <section className="admin-panel security-panel">
+          <div className="admin-panel-title"><div><ShieldAlert/><h2>API security monitor</h2></div><small>LAST 24 HOURS</small></div>
+          <div className="security-summary">
+            <article><span>Blocked requests</span><strong>{security?.blocked_requests.toLocaleString() || "0"}</strong></article>
+            <article><span>Unique client hashes</span><strong>{security?.unique_clients.toLocaleString() || "0"}</strong></article>
+          </div>
+          {security?.by_endpoint.length ? <div className="security-events">{security.by_endpoint.map(item=><div key={item.endpoint}><b>{item.endpoint}</b><span>{item.attempts} blocked · last {new Date(item.last_seen + "Z").toLocaleString()}</span></div>)}</div> : <p className="admin-empty">No rate-limit blocks recorded in the last 24 hours. This is normal when traffic stays within limits.</p>}
+          <p className="admin-empty">Client identifiers are one-way hashes. This monitor records blocked bursts, not browsing history or individual search terms.</p>
         </section>
         <section className="admin-panels">
           <article className="admin-panel">
