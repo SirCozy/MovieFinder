@@ -76,6 +76,8 @@ test("Cinemeta metadata mapping keeps IMDb identity, artwork and title-specific 
   assert.equal(result.imdb_rating, "8.7");
   assert.equal(result.runtime, "136 min");
   assert.equal(result.cast[0], "Keanu Reeves");
+  const posterFallback = mapCinemetaMeta({ id: "tt0133093", name: "The Matrix" }, "movie");
+  assert.equal(posterFallback.poster_url, "https://images.metahub.space/poster/medium/tt0133093/img");
   assert.equal(mapCinemetaMeta({ id: "not-an-imdb-id", name: "Bad result" }, "movie"), null);
 });
 
