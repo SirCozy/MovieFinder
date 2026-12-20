@@ -34,8 +34,50 @@ export default function App() {
   const [searchError, setSearchError] = useState('');
   const [supportOpen, setSupportOpen] = useState(false);
   const [supportAmount, setSupportAmount] = useState(1000);
+  const [supportEmail, setSupportEmail] = useState('');
+  const [supportBusy, setSupportBusy] = useState(false);
+  const [supportStatus, setSupportStatus] = useState('');
 
   useEffect(() => { trackEvent('page_view'); }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const reference = params.get('reference') || params.get('trxref');
+    if (params.get('donation') !== 'verify' || !reference) return;
+    setSupportOpen(true);
+    setSupportBusy(true);
+    setSupportStatus('Checking payment directly with Paystack...');
+    fetch(`${API_BASE}/api/v1/donations/verify`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reference }),
+    }).then(async response => {
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.detail || 'Payment verification is temporarily unavailable.');
+      setSupportStatus(data.message || (data.status === 'success' ? 'Donation verified. Thank you!' : 'Payment status is not confirmed yet.'));
+    }).catch(err => setSupportStatus(err instanceof Error ? err.message : 'Could not verify payment. Please contact support with your payment reference.'))
+      .finally(() => setSupportBusy(false));
+    window.history.replaceState({}, '', window.location.pathname + window.location.hash);
+  }, []);
+
+  const startDonation = async () => {
+    if (supportBusy) return;
+    setSupportBusy(true);
+    setSupportStatus('');
+    try {
+      const response = await fetch(`${API_BASE}/api/v1/donations/initialize`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amount: supportAmount, email: supportEmail.trim() }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.detail || 'Could not start secure checkout.');
+      const checkout = new URL(data.authorization_url);
+      if (checkout.protocol !== 'https:' || checkout.hostname !== 'checkout.paystack.com') throw new Error('Payment provider returned an unexpected checkout address.');
+      window.location.assign(checkout.toString());
+    } catch (err) {
+      setSupportStatus(err instanceof Error ? err.message : 'Could not start checkout. Please try again.');
+      setSupportBusy(false);
+    }
+  };
 
   useEffect(() => {
     const term = query.trim();
@@ -105,7 +147,7 @@ export default function App() {
     </section>
     <section className="value"><div><Download/><b>Honest availability</b><p>We only label a download free when permission is verified.</p></div><div><Subtitles/><b>Subtitles made simple</b><p>Subtitle discovery will be connected separately.</p></div><div><Play/><b>Your library, your way</b><p>Keep favourites and continue watching.</p></div></section><section className="support-section"><div><small>KEEP MOVIEFINDER INDEPENDENT</small><h2>Enjoying MovieFinder?</h2><p>Voluntary support helps cover hosting, maintenance, and future improvements. The core experience will remain available without a subscription.</p></div><button onClick={() => setSupportOpen(true)}><Heart size={16}/> Support the developer</button></section></main>
     <footer><span className="brand"><span className="mark"><Clapperboard size={16}/></span>movie<span>finder</span></span><span>Open metadata preview · Download sources not connected</span><button className="footer-support" onClick={() => setSupportOpen(true)}>Support MovieFinder</button></footer>
-    {supportOpen && <div className="overlay" onClick={() => setSupportOpen(false)}><section className="support-modal" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSupportOpen(false)}><X/></button><Heart size={25}/><small>VOLUNTARY CONTRIBUTION</small><h2>Support MovieFinder</h2><p>Your contribution helps pay for hosting, maintenance, and new features. It is completely optional. No subscription and no special treatment for contributors.</p><div className="support-amounts">{[500,1000,2000,5000].map(amount => <button key={amount} className={supportAmount === amount ? 'selected' : ''} onClick={() => setSupportAmount(amount)}>₦{amount.toLocaleString('en-NG')}</button>)}</div><p className="support-note">Secure Paystack checkout is being prepared. No payment is collected in this preview.</p><button className="support-disabled" disabled>Payments coming soon</button></section></div>}
+    {supportOpen && <div className="overlay" onClick={() => {if (!supportBusy) setSupportOpen(false);}}><section className="support-modal" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSupportOpen(false)} disabled={supportBusy}><X/></button><Heart size={25}/><small>VOLUNTARY CONTRIBUTION</small><h2>Support MovieFinder</h2><p>Your contribution helps pay for hosting, maintenance, and new features. It is completely optional. No subscription and no special treatment for contributors.</p><div className="support-amounts">{[500,1000,2000,5000].map(amount => <button key={amount} className={supportAmount === amount ? 'selected' : ''} onClick={() => setSupportAmount(amount)} disabled={supportBusy}>₦{amount.toLocaleString('en-NG')}</button>)}</div><label className="support-email-label" htmlFor="support-email">Email for your Paystack receipt</label><input id="support-email" className="support-email" type="email" autoComplete="email" value={supportEmail} onChange={e => setSupportEmail(e.target.value)} placeholder="you@example.com" disabled={supportBusy}/>{supportStatus && <p className="support-status" role="status">{supportStatus}</p>}<button className="support-checkout" onClick={startDonation} disabled={supportBusy || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(supportEmail.trim())}>{supportBusy ? 'Please wait...' : `Continue securely · ₦${supportAmount.toLocaleString('en-NG')}`}</button><p className="support-note">Payments are processed securely by Paystack. MovieFinder does not store card details.</p></section></div>}
     {selected && <div className="overlay" onClick={() => setSelected(null)}><section className="modal" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSelected(null)}><X/></button>{selected.poster && <img className="modal-poster" src={selected.poster} alt=""/>}<div className="modal-content"><small>{selected.year || 'Release year unavailable'} · {selected.genre}</small><h2>{selected.title}</h2><p>{selected.summary}</p><div className="status"><b>No verified free source found</b><p>MovieFinder has not confirmed an authorized free download for this title. This does not mean it is premium. We still need to check source permissions.</p><button onClick={() => {setSelected(null); trackEvent('download_source_check');}}><Search size={16}/> Check authorized sources</button></div><div className="subtitles"><b><Languages size={16}/> Subtitles</b><p>Subtitle availability has not been checked for this title yet.</p></div>{selected.sourceUrl && <a className="source-link" href={selected.sourceUrl} target="_blank" rel="noreferrer">View metadata source ↗</a>}<button className="save-wide" onClick={() => toggle(selected.id)}><Bookmark size={16}/> {saved.includes(selected.id) ? 'Saved to watchlist' : 'Add to watchlist'}</button></div></section></div>}
   </div>;
 }
