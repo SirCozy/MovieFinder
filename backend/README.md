@@ -29,6 +29,12 @@ From the `backend` directory, run:
 python -m unittest discover -s tests
 ```
 
+## Candidate verification engine
+
+`app/verification.py` provides conservative, testable rules for deduplicating repeated records from the same source and evaluating item-specific rights-review evidence. Records from different sources are never collapsed into one rights record. A candidate remains `no_verified_free_source` unless a reviewer records rights-authority evidence, the applicable license text, inspection of the exact file, a valid review timestamp, confirmation that the rights and license apply to that file, and a review of attribution obligations. Rejected reviews remain unavailable.
+
+This is currently a rules module, not an authenticated admin workflow or persistent review database. No public endpoint can approve a candidate, and the API does not expose direct file download URLs.
+
 ## Rights and safety boundary
 
 TMDB is used for catalogue metadata only. It does not establish download rights.
