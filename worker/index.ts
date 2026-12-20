@@ -1183,7 +1183,7 @@ async function searchDownloadCandidates(url: URL, env: Env) {
 function automatedAnalyticsClient(userAgent: string): string | null {
   const value = userAgent.toLowerCase();
   if (/facebookexternalhit|facebot|whatsapp|telegrambot|discordbot|slackbot|twitterbot|linkedinbot|skypeuripreview|pinterest/.test(value)) return "link_preview";
-  if (/\\b(bot|crawler|spider|preview|fetcher)\\b|google-inspectiontool|headlesschrome/.test(value)) return "automated_client";
+  if (/\b(bot|crawler|spider|preview|fetcher)\b|googlebot|bingbot|yandexbot|duckduckbot|baiduspider|google-inspectiontool|headlesschrome/.test(value)) return "automated_client";
   return null;
 }
 async function analytics(request: Request, env: Env) {
