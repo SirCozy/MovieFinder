@@ -124,7 +124,7 @@ export default function AdminDashboard() {
     <main className="admin-main">
       <div className="admin-title">
         <div><small>CONTROL ROOM</small><h1>Usage overview</h1><p>Understand usage and voluntary support for MovieFinder.</p></div>
-        <button className="admin-refresh" onClick={() => loadAnalytics()} disabled={loading || !token}><RefreshCw size={16}/> Refresh</button>
+        <button className="admin-refresh" onClick={() => loadAnalytics()} disabled={loading || (!token && authMode !== "github")}><RefreshCw size={16}/> Refresh</button>
       </div>
       {!data && <section className="admin-login">
         <KeyRound size={22}/>
