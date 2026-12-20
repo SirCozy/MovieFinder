@@ -434,8 +434,14 @@ async function searchOpenCatalog(url: URL) {
     Accept: "application/json",
     "User-Agent": "MovieFinder/0.1 (open metadata search; contact via project repository)",
   };
+  const cinemetaPromise = searchCinemetaCatalog(query, type);
   const searchResponse = await fetch(searchUrl, { headers });
-  if (!searchResponse.ok) return error("Open metadata provider is temporarily unavailable.", 502);
+  if (!searchResponse.ok) {
+    const fallback = await cinemetaPromise;
+    return fallback.length
+      ? json({ provider: "cinemeta", media_type: type, total_results: fallback.length, results: fallback }, 200)
+      : error("Movie metadata providers are temporarily unavailable. Please try again.", 502);
+  }
   const searchPayload = await searchResponse.json() as any;
   const searchResults = Array.isArray(searchPayload?.search) ? searchPayload.search : [];
   const ids = searchResults
@@ -443,7 +449,8 @@ async function searchOpenCatalog(url: URL) {
     .filter((id: string) => /^Q[1-9][0-9]*$/.test(id));
 
   if (!ids.length) {
-    return json({ provider: "wikidata", media_type: type, total_results: 0, results: [] });
+    const fallback = await cinemetaPromise;
+    return json({ provider: fallback.length ? "cinemeta" : "wikidata", media_type: type, total_results: fallback.length, results: fallback }, 200);
   }
 
   const entitiesUrl = new URL("https://www.wikidata.org/w/api.php");
@@ -453,7 +460,12 @@ async function searchOpenCatalog(url: URL) {
   entitiesUrl.searchParams.set("languages", "en");
   entitiesUrl.searchParams.set("format", "json");
   const entitiesResponse = await fetch(entitiesUrl, { headers });
-  if (!entitiesResponse.ok) return error("Open metadata provider is temporarily unavailable.", 502);
+  if (!entitiesResponse.ok) {
+    const fallback = await cinemetaPromise;
+    return fallback.length
+      ? json({ provider: "cinemeta", media_type: type, total_results: fallback.length, results: fallback }, 200)
+      : error("Movie metadata providers are temporarily unavailable. Please try again.", 502);
+  }
   const entitiesPayload = await entitiesResponse.json() as any;
   const genreIds = Array.from(new Set(ids.flatMap((id: string) => {
     const claims = entitiesPayload?.entities?.[id]?.claims || {};
@@ -620,7 +632,7 @@ async function searchOpenCatalog(url: URL) {
 
   // Cinemeta is the primary broad movie/series catalogue; Wikidata and TVmaze
   // remain supplemental sources. Metadata attribution is retained per result.
-  const cinemetaResults = await searchCinemetaCatalog(query, type);
+  const cinemetaResults = await cinemetaPromise;
   if (cinemetaResults.length) {
     const wikidataByImdb = new Map(finalResults.filter((item: any) => item.imdb_id)
       .map((item: any) => [String(item.imdb_id).toLowerCase(), item]));
