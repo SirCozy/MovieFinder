@@ -828,7 +828,7 @@ async function searchDownloadCandidates(url: URL, env: Env) {
     ...(loc.status === "fulfilled" ? ["library_of_congress"] : []),
   ];
   if (!providers.length) return error("Download discovery providers are temporarily unavailable. Please try again.", 502);
-  return json({ providers, results, note: "Search matches are candidates, not permission to download. Direct download links appear only after a rights review confirms the file and license." });
+  return json({ providers, provider_status: { internet_archive: archive.status === "fulfilled" ? "available" : "unavailable", library_of_congress: loc.status === "fulfilled" ? "available" : "unavailable" }, results, note: "Search matches are candidates, not permission to download. Direct download links appear only after a rights review confirms the file and license." });
 }
 async function analytics(request: Request, env: Env) {
   let payload: any;
