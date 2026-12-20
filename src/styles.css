@@ -149,3 +149,17 @@
 
 /* Public beta feedback */
 .feedback-section{margin:0 clamp(22px,7vw,108px) 58px;padding:28px;border:1px solid #292832;border-radius:9px;background:#11141d;display:flex;align-items:center;justify-content:space-between;gap:26px}.feedback-copy{max-width:650px}.feedback-copy small{color:#d9b578;font-size:9px;font-weight:700;letter-spacing:1.8px}.feedback-copy h2{font:500 27px "Playfair Display",serif;margin:9px 0}.feedback-copy p{color:#aaa;font-size:12px;line-height:1.7;margin:0 0 9px}.feedback-copy span{color:#777;font-size:10px;line-height:1.6}.feedback-actions{display:flex;flex-direction:column;gap:9px;min-width:190px}.feedback-actions a{padding:12px 14px;border:1px solid #d9b57870;border-radius:6px;color:#e8ca98;text-align:center;text-decoration:none;font-size:11px;font-weight:700}.feedback-actions a:first-child{background:#d9b578;color:#17130d}.feedback-actions a:hover{border-color:#d9b578}@media(max-width:700px){.feedback-section{margin:0 18px 42px;padding:20px;align-items:stretch;flex-direction:column}.feedback-copy h2{font-size:25px}.feedback-actions{min-width:0}.feedback-actions a{width:100%}}
+
+
+/* Private in-app beta feedback form */
+.feedback-section{align-items:flex-start}
+.feedback-form{width:min(100%,480px);display:flex;flex-direction:column;gap:11px;flex:none}
+.feedback-form label{display:flex;flex-direction:column;gap:6px;color:#bbb;font-size:11px}
+.feedback-form input,.feedback-form select,.feedback-form textarea{width:100%;min-width:0;padding:11px 12px;border:1px solid #ffffff25;border-radius:6px;background:#191b24;color:#eee;font:inherit;font-size:12px}
+.feedback-form textarea{resize:vertical;line-height:1.5}
+.feedback-form input:focus,.feedback-form select:focus,.feedback-form textarea:focus{outline:1px solid #d9b578;border-color:#d9b578}
+.feedback-form button{padding:12px;border:0;border-radius:6px;background:#d9b578;color:#17130d;font-weight:700;font-size:11px}
+.feedback-form button:disabled{opacity:.55;cursor:not-allowed}
+.feedback-status{margin:0;color:#e6cc9e;font-size:11px;line-height:1.5}
+.feedback-admin-item p{margin:8px 0;color:#ddd;font-size:12px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:700px){.feedback-form{width:100%}}
