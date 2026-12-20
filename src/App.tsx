@@ -9,6 +9,7 @@ type Movie = {
   genre: string;
   rating: string | null;
   poster: string | null;
+  artworkSource: string | null;
   summary: string;
   sourceUrl: string | null;
   status: 'unknown';
@@ -17,7 +18,7 @@ type Movie = {
 
 type SearchResponse = { results: Array<{
   id: string; title: string; overview?: string; release_date?: string | null;
-  genre?: string; poster_url?: string | null; source_url?: string | null;
+  genre?: string; poster_url?: string | null; artwork_source?: string | null; source_url?: string | null;
 }> };
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
@@ -106,6 +107,7 @@ export default function App() {
           genre: item.genre || (mediaType === 'movie' ? 'Movie' : 'TV show'),
           rating: null,
           poster: item.poster_url || null,
+          artworkSource: item.artwork_source || null,
           summary: item.overview || 'No description is available yet.',
           sourceUrl: item.source_url || null,
           status: 'unknown' as const,
@@ -148,6 +150,6 @@ export default function App() {
     <section className="value"><div><Download/><b>Honest availability</b><p>We only label a download free when permission is verified.</p></div><div><Subtitles/><b>Subtitles made simple</b><p>Subtitle discovery will be connected separately.</p></div><div><Play/><b>Your library, your way</b><p>Keep favourites and continue watching.</p></div></section><section className="support-section"><div><small>KEEP MOVIEFINDER INDEPENDENT</small><h2>Enjoying MovieFinder?</h2><p>Voluntary support helps cover hosting, maintenance, and future improvements. The core experience will remain available without a subscription.</p></div><button onClick={() => setSupportOpen(true)}><Heart size={16}/> Support the developer</button></section></main>
     <footer><span className="brand"><span className="mark"><Clapperboard size={16}/></span>movie<span>finder</span></span><span>Open metadata preview · Download sources not connected</span><button className="footer-support" onClick={() => setSupportOpen(true)}>Support MovieFinder</button></footer>
     {supportOpen && <div className="overlay" onClick={() => {if (!supportBusy) setSupportOpen(false);}}><section className="support-modal" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSupportOpen(false)} disabled={supportBusy}><X/></button><Heart size={25}/><small>VOLUNTARY CONTRIBUTION</small><h2>Support MovieFinder</h2><p>Your contribution helps pay for hosting, maintenance, and new features. It is completely optional. No subscription and no special treatment for contributors.</p><div className="support-amounts">{[500,1000,2000,5000].map(amount => <button key={amount} className={supportAmount === amount ? 'selected' : ''} onClick={() => setSupportAmount(amount)} disabled={supportBusy}>₦{amount.toLocaleString('en-NG')}</button>)}</div><label className="support-email-label" htmlFor="support-email">Email for your Paystack receipt</label><input id="support-email" className="support-email" type="email" autoComplete="email" value={supportEmail} onChange={e => setSupportEmail(e.target.value)} placeholder="you@example.com" disabled={supportBusy}/>{supportStatus && <p className="support-status" role="status">{supportStatus}</p>}<button className="support-checkout" onClick={startDonation} disabled={supportBusy || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(supportEmail.trim())}>{supportBusy ? 'Please wait...' : `Continue securely · ₦${supportAmount.toLocaleString('en-NG')}`}</button><p className="support-note">Payments are processed securely by Paystack. MovieFinder does not store card details.</p></section></div>}
-    {selected && <div className="overlay" onClick={() => setSelected(null)}><section className="modal" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSelected(null)}><X/></button>{selected.poster && <img className="modal-poster" src={selected.poster} alt=""/>}<div className="modal-content"><small>{selected.year || 'Release year unavailable'} · {selected.genre}</small><h2>{selected.title}</h2><p>{selected.summary}</p><div className="status"><b>No verified free source found</b><p>MovieFinder has not confirmed an authorized free download for this title. This does not mean it is premium. We still need to check source permissions.</p><button onClick={() => {setSelected(null); trackEvent('download_source_check');}}><Search size={16}/> Check authorized sources</button></div><div className="subtitles"><b><Languages size={16}/> Subtitles</b><p>Subtitle availability has not been checked for this title yet.</p></div>{selected.sourceUrl && <a className="source-link" href={selected.sourceUrl} target="_blank" rel="noreferrer">View metadata source ↗</a>}<button className="save-wide" onClick={() => toggle(selected.id)}><Bookmark size={16}/> {saved.includes(selected.id) ? 'Saved to watchlist' : 'Add to watchlist'}</button></div></section></div>}
+    {selected && <div className="overlay" onClick={() => setSelected(null)}><section className="modal" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSelected(null)}><X/></button>{selected.poster && <img className="modal-poster" src={selected.poster} alt=""/>}<div className="modal-content"><small>{selected.year || 'Release year unavailable'} · {selected.genre}</small><h2>{selected.title}</h2><p>{selected.summary}</p><div className="status"><b>No verified free source found</b><p>MovieFinder has not confirmed an authorized free download for this title. This does not mean it is premium. We still need to check source permissions.</p><button onClick={() => {setSelected(null); trackEvent('download_source_check');}}><Search size={16}/> Check authorized sources</button></div><div className="subtitles"><b><Languages size={16}/> Subtitles</b><p>Subtitle availability has not been checked for this title yet.</p></div>{selected.artworkSource && <a className="source-link" href={selected.artworkSource} target="_blank" rel="noreferrer">View artwork source and attribution ↗</a>}{selected.sourceUrl && <a className="source-link" href={selected.sourceUrl} target="_blank" rel="noreferrer">View metadata source ↗</a>}<button className="save-wide" onClick={() => toggle(selected.id)}><Bookmark size={16}/> {saved.includes(selected.id) ? 'Saved to watchlist' : 'Add to watchlist'}</button></div></section></div>}
   </div>;
 }
