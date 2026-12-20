@@ -78,6 +78,18 @@ async function proxyArtwork(request: Request): Promise<Response> {
   });
 }
 const error = (message: string, status: number) => json({ detail: message }, status);
+async function recordApiTraffic(env: Env, endpoint: string, status: number): Promise<void> {
+  const blocked = status === 401 || status === 403 || status === 429;
+  await env.DB.prepare(`INSERT INTO api_traffic_hourly
+    (hour_bucket, endpoint, total_requests, allowed_requests, blocked_requests)
+    VALUES (strftime('%Y-%m-%d %H:00:00','now'), ?, 1, ?, ?)
+    ON CONFLICT(hour_bucket, endpoint) DO UPDATE SET
+      total_requests=total_requests+1,
+      allowed_requests=allowed_requests+excluded.allowed_requests,
+      blocked_requests=blocked_requests+excluded.blocked_requests`)
+    .bind(endpoint, blocked ? 0 : 1, blocked ? 1 : 0).run();
+}
+
 
 export function safeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
@@ -231,7 +243,7 @@ async function enforceApiLimit(request: Request, env: Env, bucket: string): Prom
 }
 
 async function adminSecurity(env: Env) {
-  const [summary, recent] = await Promise.all([
+  const [summary, recent, traffic, filtered] = await Promise.all([
     env.DB.prepare(`SELECT COUNT(*) AS blocked_requests,
       COUNT(DISTINCT ip_hash) AS unique_clients
       FROM security_events WHERE created_at >= datetime('now', '-24 hours') AND event_type='rate_limit_blocked'`)
@@ -240,12 +252,27 @@ async function adminSecurity(env: Env) {
       FROM security_events WHERE created_at >= datetime('now', '-24 hours')
       AND event_type='rate_limit_blocked' GROUP BY endpoint ORDER BY attempts DESC LIMIT 20`)
       .all<{endpoint:string;attempts:number;last_seen:string}>(),
+    env.DB.prepare(`SELECT COALESCE(SUM(total_requests),0) AS total_requests,
+      COALESCE(SUM(allowed_requests),0) AS allowed_requests,
+      COALESCE(SUM(blocked_requests),0) AS blocked_requests
+      FROM api_traffic_hourly WHERE hour_bucket >= datetime('now', '-24 hours')`)
+      .first<{total_requests:number;allowed_requests:number;blocked_requests:number}>(),
+    env.DB.prepare(`SELECT client_type, SUM(event_count) AS count
+      FROM analytics_filtered_events WHERE hour_bucket >= datetime('now', '-24 hours')
+      GROUP BY client_type ORDER BY count DESC`)
+      .all<{client_type:string;count:number}>(),
   ]);
   return json({
     window: "24h",
     blocked_requests: Number(summary?.blocked_requests || 0),
     unique_clients: Number(summary?.unique_clients || 0),
     by_endpoint: recent.results || [],
+    traffic: {
+      total_requests: Number(traffic?.total_requests || 0),
+      allowed_requests: Number(traffic?.allowed_requests || 0),
+      blocked_requests: Number(traffic?.blocked_requests || 0),
+    },
+    filtered_analytics: filtered.results || [],
   });
 }
 
@@ -1153,13 +1180,27 @@ async function searchDownloadCandidates(url: URL, env: Env) {
     wikimedia_commons: providerError(commons),
   }, results, note: "Search matches are candidates, not permission to download. Direct download links appear only after a rights review confirms the exact file and license." });
 }
+function automatedAnalyticsClient(userAgent: string): string | null {
+  const value = userAgent.toLowerCase();
+  if (/facebookexternalhit|facebot|whatsapp|telegrambot|discordbot|slackbot|twitterbot|linkedinbot|skypeuripreview|pinterest/.test(value)) return "link_preview";
+  if (/\\b(bot|crawler|spider|preview|fetcher)\\b|google-inspectiontool|headlesschrome/.test(value)) return "automated_client";
+  return null;
+}
 async function analytics(request: Request, env: Env) {
   let payload: any;
   try { payload = await request.json(); } catch { return error("Invalid JSON body.", 400); }
   const eventName = String(payload?.event_name || "");
   const session = payload?.anonymous_session_id == null ? null : String(payload.anonymous_session_id);
   if (!ALLOWED_EVENTS.has(eventName)) return error("Unsupported event name.", 422);
-  if (session !== null && (session.length > 64 || !/^[A-Za-z0-9-]+$/.test(session))) return error("Invalid anonymous session ID.", 422);
+  if (session !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(session)) return error("Invalid anonymous session ID.", 422);
+  const automated = automatedAnalyticsClient(request.headers.get("User-Agent") || "");
+  if (automated) {
+    await env.DB.prepare(`INSERT INTO analytics_filtered_events (hour_bucket, client_type, event_count)
+      VALUES (strftime('%Y-%m-%d %H:00:00','now'), ?, 1)
+      ON CONFLICT(hour_bucket, client_type) DO UPDATE SET event_count=event_count+1, last_seen=CURRENT_TIMESTAMP`)
+      .bind(automated).run();
+    return json({ status: "ignored", reason: "automated_client" }, 202);
+  }
   await env.DB.prepare("INSERT INTO usage_events (event_name, anonymous_session_id) VALUES (?, ?)").bind(eventName, session).run();
   return json({ status: "accepted" }, 202);
 }
@@ -1289,8 +1330,7 @@ async function activeSponsors(env: Env): Promise<Response> {
   return json({ placements: rows.results || [] }, 200);
 }
 
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+async function handleWorkerRequest(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/health" && request.method === "GET") return json({ status: "ok", service: "moviefinder-api" });
     const rateBucket = url.pathname === "/api/v1/catalog/search" || url.pathname === "/api/v1/catalog/title" || url.pathname === "/api/v1/movies/search" ? "catalog"
@@ -1340,5 +1380,16 @@ export default {
     }
     if (url.pathname.startsWith("/api/")) return error("Not found.", 404);
     return error("Not found.", 404);
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const response = await handleWorkerRequest(request, env);
+    const path = new URL(request.url).pathname;
+    if (path.startsWith("/api/")) {
+      try { await recordApiTraffic(env, path, response.status); }
+      catch { /* Traffic telemetry must never break the API response. */ }
+    }
+    return response;
   },
 };
