@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import worker, {
   safeEqual,
   safeVideoFiles,
+  normalizeTitle,
+  isExactTitleMatch,
+  isLicenseCandidateForTest,
   evaluateRights,
   markDonationVerified,
 } from "./index.ts";
@@ -85,6 +88,18 @@ test("GitHub OAuth mode disables the legacy admin token", async () => {
   assert.equal(response.status, 401);
   const status = await worker.fetch(new Request("https://example.test/api/v1/admin/auth/status"), runtime);
   assert.deepEqual(await status.json(), { mode: "github", authenticated: false, username: null });
+});
+
+test("Internet Archive candidates must have an exact normalized title match", () => {
+  assert.equal(normalizeTitle("Avengers: Doomsday"), "avengers doomsday");
+  assert.equal(isExactTitleMatch("Avengers: Doomsday", "Avengers: Doomsday"), true);
+  assert.equal(isExactTitleMatch("Avengers: Doomsday", "Renfield Will Return in Avengers Doomsday"), false);
+  assert.equal(isExactTitleMatch("Doomsday", "Doomsday (2008)"), false);
+});
+
+test("Public Domain Mark metadata alone is not treated as a license marker", () => {
+  assert.equal(isLicenseCandidateForTest("https://creativecommons.org/publicdomain/mark/1.0/"), false);
+  assert.equal(isLicenseCandidateForTest("https://creativecommons.org/publicdomain/zero/1.0/"), true);
 });
 
 test("private Internet Archive files are never exposed, including boolean private flags", () => {
