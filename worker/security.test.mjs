@@ -90,6 +90,43 @@ test("artwork proxy accepts only known HTTPS image hosts", () => {
   assert.equal(isAllowedArtworkUrl("https://user:pass@images.metahub.space/poster.jpg"), false);
 });
 
+test("catalog uses TMDB for both movie and TV search when the secret is configured", async () => {
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(String(input));
+    requests.push({ url, authorization: new Headers(init.headers).get("Authorization") });
+    const tv = url.pathname.endsWith("/search/tv");
+    return new Response(JSON.stringify({
+      page: 1,
+      total_results: 1,
+      total_pages: 1,
+      results: [tv
+        ? { id: 1396, name: "Breaking Bad", first_air_date: "2008-01-20", poster_path: "/ggFHVNu6YYI5L9pCfOacjizRGt.jpg", vote_average: 8.9, overview: "A chemistry teacher turns to crime." }
+        : { id: 603, title: "The Matrix", release_date: "1999-03-31", poster_path: "/f89.jpg", vote_average: 8.7, overview: "A computer hacker learns the truth." }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    for (const [type, expectedTitle, path] of [
+      ["movie", "The Matrix", "/3/search/movie"],
+      ["tv", "Breaking Bad", "/3/search/tv"],
+    ]) {
+      const response = await worker.fetch(
+        new Request(`https://example.test/api/v1/catalog/search?query=sample&type=${type}`),
+        env({ TMDB_API_KEY: "test-bearer-token" }),
+      );
+      const payload = await response.json();
+      assert.equal(response.status, 200);
+      assert.equal(payload.provider, "tmdb");
+      assert.equal(payload.media_type, type);
+      assert.equal(payload.results[0].title, expectedTitle);
+      assert.equal(payload.results[0].source, "tmdb");
+      assert.ok(payload.results[0].poster_url.startsWith("https://image.tmdb.org/t/p/w500/"));
+      assert.ok(requests.some(request => request.url.pathname === path && request.authorization === "Bearer test-bearer-token"));
+    }
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("catalog returns Cinemeta results without calling slower fallback providers", async () => {
   const originalFetch = globalThis.fetch;
   let calls = 0;
