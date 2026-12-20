@@ -775,7 +775,7 @@ function candidateVideoFiles(files: unknown[]): Array<{name:string;format:string
 async function searchInternetArchiveCandidates(query: string, year: string, env: Env) {
   const search = new URL("https://archive.org/advancedsearch.php");
   const safeQuery = query.replace(/["\\\\]/g, " ").replace(/[():]/g, " ").trim();
-  const titleTerms = safeQuery.split(/\\s+/).filter(Boolean).slice(0, 8).join(" AND ");
+  const titleTerms = safeQuery.split(/\s+/).filter(Boolean).slice(0, 8).join(" AND ");
   search.searchParams.set("q", `mediatype:movies AND (title:"${safeQuery}" OR title:(${titleTerms}))`);
   for (const field of ["identifier", "title", "year", "licenseurl", "rights"]) search.searchParams.append("fl[]", field);
   search.searchParams.set("rows", "60");
@@ -797,7 +797,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
     const titleCandidate = isExactTitleMatch(query, doc.title, year, doc.year)
       || (titleWords.length > 1 && titleWords.every(word => candidateTitle.includes(word)));
     if (!titleCandidate) continue;
-    const candidateYear = String(doc.year || "").match(/(?:18|19|20|21)\\d{2}/)?.[0] || "";
+    const candidateYear = String(doc.year || "").match(/(?:18|19|20|21)\d{2}/)?.[0] || "";
     if (year && candidateYear && candidateYear !== year) continue;
     const license = normalizeLicense(doc.licenseurl || doc.rights);
     const metaResponse = await fetch(`https://archive.org/metadata/${encodeURIComponent(identifier)}`);
