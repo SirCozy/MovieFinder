@@ -66,6 +66,52 @@ export function normalizeTitle(value: unknown): string {
     .trim()
     .replace(/\s+/g, " ");
 }
+
+export function mapCinemetaMeta(meta: any, type: "movie" | "tv") {
+  const imdbId = String(meta?.imdb_id || meta?.id || "");
+  const title = String(meta?.name || meta?.title || "").trim();
+  if (!/^tt[0-9]{7,10}$/.test(imdbId) || !title) return null;
+  const releaseInfo = String(meta?.releaseInfo || meta?.year || "");
+  const year = releaseInfo.match(/(?:18|19|20|21)[0-9]{2}/)?.[0] || "";
+  const genres = Array.isArray(meta?.genres) ? meta.genres.filter((value: unknown) => typeof value === "string") : [];
+  const cast = Array.isArray(meta?.cast) ? meta.cast.filter((value: unknown) => typeof value === "string").slice(0, 8) : [];
+  const directors = Array.isArray(meta?.director) ? meta.director.filter((value: unknown) => typeof value === "string") : [];
+  const rating = Number(meta?.imdbRating);
+  return {
+    id: `cinemeta-${imdbId}`,
+    imdb_id: imdbId,
+    title,
+    overview: String(meta?.description || ""),
+    release_date: year ? `${year}-01-01` : null,
+    genre: genres.slice(0, 3).join(", "),
+    poster_url: typeof meta?.poster === "string" && meta.poster.startsWith("https://") ? meta.poster : null,
+    source: "cinemeta",
+    source_url: `https://www.imdb.com/title/${imdbId}/`,
+    artwork_source: null,
+    imdb_rating: Number.isFinite(rating) && rating > 0 ? rating.toFixed(1) : null,
+    runtime: typeof meta?.runtime === "string" ? meta.runtime : null,
+    director: directors.slice(0, 3).join(", "),
+    cast,
+    media_type: type,
+  };
+}
+
+async function searchCinemetaCatalog(query: string, type: "movie" | "tv"): Promise<any[]> {
+  const cinemetaType = type === "tv" ? "series" : "movie";
+  const endpoint = `https://v3-cinemeta.strem.io/catalog/${cinemetaType}/top/search=${encodeURIComponent(query)}.json`;
+  try {
+    const response = await fetch(endpoint, {
+      headers: { Accept: "application/json", "User-Agent": "MovieFinder/0.1 (metadata discovery)" },
+    });
+    if (!response.ok) return [];
+    const payload = await response.json() as any;
+    const metas = Array.isArray(payload?.metas) ? payload.metas : [];
+    return metas.map((meta: any) => mapCinemetaMeta(meta, type)).filter(Boolean).slice(0, 25);
+  } catch {
+    return [];
+  }
+}
+
 export function isExactTitleMatch(query: unknown, candidate: unknown): boolean {
   const wanted = normalizeTitle(query);
   const found = normalizeTitle(candidate);
@@ -571,7 +617,58 @@ async function searchOpenCatalog(url: URL) {
     }
   }
 
-  return json({ provider: type === "tv" ? "wikidata+tvmaze" : "wikidata", media_type: type, total_results: finalResults.length, results: finalResults }, 200);
+
+  // Cinemeta is the primary broad movie/series catalogue; Wikidata and TVmaze
+  // remain supplemental sources. Metadata attribution is retained per result.
+  const cinemetaResults = await searchCinemetaCatalog(query, type);
+  if (cinemetaResults.length) {
+    const wikidataByImdb = new Map(finalResults.filter((item: any) => item.imdb_id)
+      .map((item: any) => [String(item.imdb_id).toLowerCase(), item]));
+    const wikidataByTitleYear = new Map(finalResults.map((item: any) => [
+      `${normalizeTitle(item.title)}|${String(item.release_date || "").slice(0, 4)}`, item
+    ]));
+    const matched = new Set<string>();
+    const primary = cinemetaResults.map((cinema: any) => {
+      const year = String(cinema.release_date || "").slice(0, 4);
+      const match = wikidataByImdb.get(String(cinema.imdb_id).toLowerCase())
+        || wikidataByTitleYear.get(`${normalizeTitle(cinema.title)}|${year}`)
+        || finalResults.find((item: any) => normalizeTitle(item.title) === normalizeTitle(cinema.title));
+      if (!match) return cinema;
+      matched.add(String(match.id));
+      return {
+        ...match,
+        ...cinema,
+        id: match.id,
+        source: match.source === "tvmaze" ? "cinemeta+tvmaze" : "cinemeta+wikidata",
+        overview: cinema.overview || match.overview || "",
+        genre: cinema.genre || match.genre || "",
+        poster_url: cinema.poster_url || match.poster_url || null,
+        artwork_source: match.artwork_source || null,
+        imdb_rating: cinema.imdb_rating || null,
+        runtime: cinema.runtime || null,
+        director: cinema.director || null,
+        cast: cinema.cast || [],
+        source_url: cinema.source_url || match.source_url,
+      };
+    });
+    const supplemental = finalResults.filter((item: any) => !matched.has(String(item.id))
+      && !primary.some((entry: any) => normalizeTitle(entry.title) === normalizeTitle(item.title)));
+    finalResults = [...primary, ...supplemental];
+  }
+
+  const queryKey = normalizeTitle(query);
+  const relevance = (title: string) => {
+    const key = normalizeTitle(title);
+    if (key === queryKey) return 0;
+    if (key.startsWith(queryKey)) return 1;
+    if (key.includes(queryKey)) return 2;
+    return 3;
+  };
+  finalResults.sort((a: any, b: any) => relevance(a.title) - relevance(b.title)
+    || String(a.title).localeCompare(String(b.title)));
+
+  const providers = Array.from(new Set(finalResults.map((item: any) => String(item.source || "unknown"))));
+  return json({ provider: providers.join("+") || "wikidata", media_type: type, total_results: finalResults.length, results: finalResults }, 200);
 }
 async function searchMovies(url: URL, env: Env) {
   const query = (url.searchParams.get("query") || "").trim();
