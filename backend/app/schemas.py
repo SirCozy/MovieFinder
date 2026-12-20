@@ -19,7 +19,25 @@ class MovieSearchResponse(BaseModel):
     results: list[MovieSummary] = Field(default_factory=list)
 
 
-class AvailabilityStatus(BaseModel):
-    # These values must only be assigned by a future rights-verification adapter.
-    status: str = "no_verified_free_source"
-    explanation: str = "No authorized free download source has been verified. This does not mean the title is paid-only."
+class DownloadCandidateFile(BaseModel):
+    name: str
+    format: str
+    size_bytes: int | None = None
+    download_url: str
+
+
+class DownloadCandidate(BaseModel):
+    identifier: str
+    title: str
+    year: str | int | None = None
+    license_metadata: str
+    license_review_status: str
+    availability_status: str
+    rights_note: str
+    files: list[DownloadCandidateFile]
+    source_page: str
+
+
+class DownloadCandidateResponse(BaseModel):
+    source: str = "internet_archive"
+    results: list[DownloadCandidate] = Field(default_factory=list)
