@@ -462,8 +462,12 @@ function escapeSparql(value: string): string {
 }
 async function searchTMDBCatalog(query: string, type: "movie" | "tv", env: Env) {
   if (!env.TMDB_API_KEY) return null;
+  const yearMatch = query.match(/\s+((?:18|19|20)\d{2})$/);
+  const cleanQuery = yearMatch ? query.slice(0, yearMatch.index).trim() : query;
+  const requestedYear = yearMatch?.[1] || "";
   const endpoint = new URL(`https://api.themoviedb.org/3/search/${type}`);
-  endpoint.searchParams.set("query", query);
+  endpoint.searchParams.set("query", cleanQuery || query);
+  if (requestedYear) endpoint.searchParams.set(type === "tv" ? "first_air_date_year" : "year", requestedYear);
   endpoint.searchParams.set("include_adult", "false");
   endpoint.searchParams.set("language", "en-US");
   endpoint.searchParams.set("page", "1");
@@ -920,7 +924,10 @@ async function searchLibraryOfCongressCandidates(query: string, year: string) {
   search.searchParams.set("c", "20");
   search.searchParams.set("at", "results");
   const response = await fetch(search, {
-    headers: { Accept: "application/json", "User-Agent": "MovieFinder/0.1 (public collection discovery)" },
+    headers: {
+      Accept: "application/json",
+      "User-Agent": "MovieFinder/1.0 (+https://moviefinder.twistytiger247.workers.dev; film catalogue discovery)",
+    },
     signal: AbortSignal.timeout(7000),
   });
   if (!response.ok) throw new Error(`Library of Congress HTTP ${response.status}.`);
