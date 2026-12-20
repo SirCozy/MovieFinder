@@ -31,7 +31,7 @@ class FakeD1 {
     return {
       bind(...args) { values = args; return this; },
       async run() {
-        if (sql.includes("INSERT INTO daily_reports")) { db.dailyReports.push({ sql, values }); }
+        if (sql.includes("INSERT INTO daily_reports") && !db.dailyReports.some(row => row.values[0] === values[0])) { db.dailyReports.push({ sql, values }); }
         if (sql.includes("INSERT INTO api_rate_limits")) {
           const key = values[0];
           db.rateCounts.set(key, (db.rateCounts.get(key) || 0) + 1);
