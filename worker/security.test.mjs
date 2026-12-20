@@ -278,3 +278,50 @@ test("video file filtering accepts Wikimedia Commons WebM and Ogg video files", 
     "public-domain-short.ogv",
   ]);
 });
+
+
+test("Wikimedia Commons returns exact-year video candidates without granting unreviewed downloads", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.hostname === "archive.org") return new Response(JSON.stringify({ response: { docs: [] } }), { status: 200 });
+    if (url.hostname === "www.loc.gov") return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    if (url.hostname === "commons.wikimedia.org") return new Response(JSON.stringify({
+      query: { pages: [{
+        pageid: 12345,
+        title: "File:Big Buck Bunny (2008).webm",
+        imageinfo: [{
+          url: "https://upload.wikimedia.org/wikipedia/commons/example.webm",
+          size: 1200000,
+          mime: "video/webm",
+          extmetadata: {
+            LicenseShortName: { value: "CC BY 3.0" },
+            LicenseUrl: { value: "https://creativecommons.org/licenses/by/3.0/" },
+            UsageTerms: { value: "Creative Commons Attribution 3.0" },
+          },
+        }],
+      }] },
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+    throw new Error("Unexpected provider URL: " + url.href);
+  };
+  try {
+    const response = await worker.fetch(
+      new Request("https://example.test/api/v1/download-candidates?query=Big%20Buck%20Bunny&year=2008"),
+      env(),
+    );
+    const payload = await response.json();
+    assert.equal(response.status, 200);
+    assert.ok(payload.providers.includes("wikimedia_commons"));
+    const candidate = payload.results.find(item => item.source === "wikimedia_commons");
+    assert.ok(candidate);
+    assert.equal(candidate.title, "Big Buck Bunny (2008)");
+    assert.equal(candidate.year, "2008");
+    assert.equal(candidate.files.length, 1);
+    assert.equal(candidate.files[0].format, "webm");
+    assert.equal(candidate.files[0].size_bytes, 1200000);
+    assert.equal(candidate.files[0].download_url, null);
+    assert.equal(candidate.license_review_status, "candidate_requires_human_review");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
