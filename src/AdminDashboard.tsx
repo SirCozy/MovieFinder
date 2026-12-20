@@ -3,6 +3,7 @@ import { Activity, BarChart3, CalendarDays, Heart, KeyRound, RefreshCw, Users, M
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 type RightsReview = { source:string; identifier:string; review_status:string; availability_status:string; created_at:string };
+type Feedback = { id:number; category:string; message:string; contact_email:string|null; status:string; created_at:string };
 type Sponsor = { id:number; placement_key:string; sponsor_name:string; label:string; creative_url:string; destination_url:string; is_enabled:number; starts_at:string|null; ends_at:string|null };
 type Security = { window:string; blocked_requests:number; unique_clients:number; by_endpoint:{endpoint:string;attempts:number;last_seen:string}[] };
 type Analytics = {
@@ -19,6 +20,7 @@ export default function AdminDashboard() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [sponsors, setSponsors] = useState<Sponsor[]>([]);
+  const [feedback, setFeedback] = useState<Feedback[]>([]);
   const [rightsReviews, setRightsReviews] = useState<RightsReview[]>([]);
   const [rightsBusy, setRightsBusy] = useState(false);
   const [rightsMessage, setRightsMessage] = useState("");
@@ -48,6 +50,9 @@ export default function AdminDashboard() {
       const rightsResponse = await fetch(`${API_BASE}/api/v1/admin/rights-reviews`);
       if (!rightsResponse.ok) throw new Error("Usage data loaded, but rights-review records could not be opened.");
       setRightsReviews(await rightsResponse.json() as RightsReview[]);
+      const feedbackResponse = await fetch(`${API_BASE}/api/v1/admin/feedback`);
+      if (!feedbackResponse.ok) throw new Error("Usage data loaded, but beta feedback could not be opened.");
+      setFeedback(await feedbackResponse.json() as Feedback[]);
     } catch (err) { setData(null); setError(err instanceof Error ? err.message : "Could not load analytics."); }
     finally { setLoading(false); }
   }
@@ -177,7 +182,13 @@ export default function AdminDashboard() {
         </section>
 
 
-        <section className="admin-panel sponsor-admin">
+                <section className="admin-panel sponsor-admin">
+          <div className="admin-panel-title"><div><Activity/><h2>Beta feedback</h2></div><small>PRIVATE SUBMISSIONS · LATEST 100</small></div>
+          <p className="admin-empty">Feedback sent through the public form. Optional contact emails are shown only when a user chooses to provide one.</p>
+          <div className="sponsor-list">{feedback.length ? feedback.map(item=><article className="feedback-admin-item" key={item.id}><div><b>{item.category.replace(/_/g," ")} · #{item.id}</b><small>{new Date(item.created_at.replace(" ","T")+"Z").toLocaleString()} · {item.status}</small><p>{item.message}</p>{item.contact_email && <small>Follow-up: {item.contact_email}</small>}</div></article>) : <p className="admin-empty">No feedback has been submitted yet.</p>}</div>
+        </section>
+
+<section className="admin-panel sponsor-admin">
           <div className="admin-panel-title"><div><ShieldAlert/><h2>Download rights reviews</h2></div><small>FILE-SPECIFIC APPROVAL</small></div>
           <p className="admin-empty">Only approve a file after checking the actual rights holder or authoritative license, confirming that the license covers this exact file, and inspecting the media. Approval enables direct links only for the filenames entered below.</p>
           <form className="sponsor-form" onSubmit={saveRightsReview}>
