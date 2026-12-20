@@ -90,6 +90,8 @@ const API_LIMITS: Record<string, { limit: number; windowSeconds: number }> = {
   analytics: { limit: 60, windowSeconds: 60 },
   sponsors: { limit: 60, windowSeconds: 60 },
   donations: { limit: 5, windowSeconds: 3600 },
+  donationVerify: { limit: 10, windowSeconds: 60 },
+  admin: { limit: 10, windowSeconds: 60 },
 };
 
 async function enforceApiLimit(request: Request, env: Env, bucket: string): Promise<Response | null> {
@@ -564,7 +566,9 @@ export default {
       : url.pathname === "/api/v1/download-candidates" ? "downloads"
       : url.pathname === "/api/v1/analytics/events" ? "analytics"
       : url.pathname === "/api/v1/sponsors/active" ? "sponsors"
-      : url.pathname === "/api/v1/donations/initialize" ? "donations" : null;
+      : url.pathname === "/api/v1/donations/initialize" ? "donations"
+      : url.pathname === "/api/v1/donations/verify" ? "donationVerify"
+      : url.pathname.startsWith("/api/v1/admin/") ? "admin" : null;
     if (rateBucket) {
       const limited = await enforceApiLimit(request, env, rateBucket);
       if (limited) return limited;
