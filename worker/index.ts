@@ -775,66 +775,143 @@ function candidateVideoFiles(files: unknown[]): Array<{name:string;format:string
 async function searchInternetArchiveCandidates(query: string, year: string, env: Env) {
   const search = new URL("https://archive.org/advancedsearch.php");
   const safeQuery = query.replace(/["\\\\]/g, " ").replace(/[():]/g, " ").trim();
-  const titleTerms = safeQuery.split(/\s+/).filter(Boolean).slice(0, 8).join(" AND ");
+  const titleTerms = safeQuery.split(/\\s+/).filter(Boolean).slice(0, 8).join(" AND ");
   search.searchParams.set("q", `mediatype:movies AND (title:"${safeQuery}" OR title:(${titleTerms}))`);
-  for (const field of ["identifier", "title", "year", "licenseurl", "rights"]) search.searchParams.append("fl[]", field);
+  for (const field of ["identifier", "title", "year", "licenseurl", "rights", "collection"]) search.searchParams.append("fl[]", field);
   search.searchParams.set("rows", "60");
   search.searchParams.set("page", "1");
   search.searchParams.set("output", "json");
-  const response = await fetch(search);
+
+  const response = await fetch(search, { signal: AbortSignal.timeout(7000) });
   if (!response.ok) throw new Error("Internet Archive returned an error.");
   const payload = await response.json() as any;
-  const docs = payload?.response?.docs || [];
-  const results: any[] = [];
+  const docs = Array.isArray(payload?.response?.docs) ? payload.response.docs : [];
+  const wantedTitle = normalizeTitle(query);
+  const titleWords = wantedTitle.split(" ").filter(Boolean);
   const seen = new Set<string>();
-  for (const doc of docs) {
+  const ranked = docs.flatMap((doc: any) => {
     const identifier = String(doc.identifier || "").trim();
-    if (!identifier || seen.has(identifier.toLowerCase())) continue;
+    if (!identifier || seen.has(identifier.toLowerCase())) return [];
     seen.add(identifier.toLowerCase());
-    const candidateTitle = normalizeTitle(doc.title);
-    const wantedTitle = normalizeTitle(query);
-    const titleWords = wantedTitle.split(" ").filter(Boolean);
-    const titleCandidate = isExactTitleMatch(query, doc.title, year, doc.year)
+    const title = String(doc.title || identifier);
+    const candidateTitle = normalizeTitle(title);
+    const candidateYear = String(doc.year || "").match(/(?:18|19|20|21)\\d{2}/)?.[0] || "";
+    const yearMismatch = Boolean(year && candidateYear && candidateYear !== year);
+    const titleMatch = isExactTitleMatch(query, title, year, doc.year)
       || (titleWords.length > 1 && titleWords.every(word => candidateTitle.includes(word)));
-    if (!titleCandidate) continue;
-    const candidateYear = String(doc.year || "").match(/(?:18|19|20|21)\d{2}/)?.[0] || "";
-    if (year && candidateYear && candidateYear !== year) continue;
-    const license = normalizeLicense(doc.licenseurl || doc.rights);
-    const metaResponse = await fetch(`https://archive.org/metadata/${encodeURIComponent(identifier)}`);
-    if (!metaResponse.ok) continue;
-    const metadata = await metaResponse.json() as any;
-    let files = candidateVideoFiles(metadata?.files || []);
-    if (!files.length) continue;
-    const review = await env.DB.prepare("SELECT evidence_json FROM rights_reviews WHERE source=? AND identifier=? AND review_status='approved' AND availability_status='free_verified'")
-      .bind("internet_archive", identifier).first<{evidence_json:string}>();
-    let approvedNames: string[] = [];
-    if (review?.evidence_json) {
+    if (!titleMatch) return [];
+    const collections = (Array.isArray(doc.collection) ? doc.collection : doc.collection ? [doc.collection] : [])
+      .map((value: unknown) => String(value).toLowerCase());
+    const trailerCollection = collections.some((value: string) => /trailer|preview|teaser|promo/.test(value));
+    const preferredCollection = collections.some((value: string) => /feature_films|moviesandfilms|publicdomainmovies|prelinger/.test(value));
+    const score = (isExactTitleMatch(query, title, year, doc.year) ? 100 : 60)
+      + (year && candidateYear === year ? 25 : 0)
+      + (preferredCollection ? 12 : 0)
+      - (yearMismatch ? 35 : 0)
+      - (trailerCollection ? 80 : 0);
+    return [{ doc, identifier, title, candidateYear, yearMismatch, collections, score, trailerCollection }];
+  }).sort((a: any, b: any) => b.score - a.score).slice(0, 10);
+
+  // Fetch metadata only for the top candidates, with bounded parallelism.
+  const metadataResults: Array<{ candidate: any; metadata: any | null; metadata_error: string | null }> = new Array(ranked.length);
+  let nextIndex = 0;
+  const worker = async () => {
+    while (true) {
+      const index = nextIndex++;
+      if (index >= ranked.length) return;
+      const candidate = ranked[index];
       try {
-        const evidence = JSON.parse(review.evidence_json);
+        const metaResponse = await fetch(`https://archive.org/metadata/${encodeURIComponent(candidate.identifier)}`, {
+          signal: AbortSignal.timeout(6000),
+        });
+        if (!metaResponse.ok) {
+          metadataResults[index] = { candidate, metadata: null, metadata_error: `metadata_http_${metaResponse.status}` };
+          continue;
+        }
+        metadataResults[index] = { candidate, metadata: await metaResponse.json(), metadata_error: null };
+      } catch {
+        metadataResults[index] = { candidate, metadata: null, metadata_error: "metadata_timeout_or_network_error" };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, ranked.length) }, () => worker()));
+
+  const withFiles = metadataResults.map(({ candidate, metadata, metadata_error }) => {
+    const files = candidateVideoFiles(metadata?.files || []);
+    const rawRuntime = metadata?.metadata?.runtime ?? metadata?.metadata?.length ?? candidate.doc.runtime ?? null;
+    const runtimeText = rawRuntime === null ? "" : String(rawRuntime);
+    const runtimeSeconds = (() => {
+      const numeric = Number(runtimeText);
+      if (Number.isFinite(numeric) && numeric > 0) return numeric > 1000 ? numeric / 1000 : numeric;
+      const clock = runtimeText.match(/(?:(\\d+):)?(\\d{1,2}):(\\d{2})/);
+      if (clock) return (Number(clock[1] || 0) * 3600) + (Number(clock[2]) * 60) + Number(clock[3]);
+      const minutes = runtimeText.match(/(\\d+(?:\\.\\d+)?)\\s*(?:min|minutes?)/i);
+      return minutes ? Number(minutes[1]) * 60 : null;
+    })();
+    const licenseValue = candidate.doc.licenseurl || candidate.doc.rights || metadata?.metadata?.licenseurl || metadata?.metadata?.rights;
+    const license = normalizeLicense(licenseValue);
+    const reason = candidate.yearMismatch ? "year_mismatch"
+      : candidate.trailerCollection ? "trailer_collection"
+      : metadata_error ? metadata_error
+      : !metadata ? "metadata_unavailable"
+      : !files.length ? "no_supported_video_file"
+      : !licenseValue ? "missing_license_metadata"
+      : null;
+    return { candidate, files, runtimeSeconds, license, reason };
+  });
+
+  // Batch all rights-review reads into one D1 query.
+  const identifiers = withFiles.map(item => item.candidate.identifier);
+  const reviewMap = new Map<string, string>();
+  if (identifiers.length) {
+    const placeholders = identifiers.map(() => "?").join(",");
+    const reviewResult = await env.DB.prepare(
+      `SELECT identifier, evidence_json FROM rights_reviews
+       WHERE source=? AND identifier IN (${placeholders})
+       AND review_status='approved' AND availability_status='free_verified'`
+    ).bind("internet_archive", ...identifiers).all<{ identifier: string; evidence_json: string }>();
+    for (const row of reviewResult.results || []) reviewMap.set(row.identifier, row.evidence_json);
+  }
+
+  return withFiles.map(({ candidate, files, runtimeSeconds, license, reason }) => {
+    let approvedNames: string[] = [];
+    const evidenceJson = reviewMap.get(candidate.identifier);
+    if (evidenceJson) {
+      try {
+        const evidence = JSON.parse(evidenceJson);
         if (evaluateRights(evidence).availability_status === "free_verified" && Array.isArray(evidence.approved_file_names)) {
-          approvedNames = evidence.approved_file_names.filter((name:unknown): name is string => typeof name === "string");
+          approvedNames = evidence.approved_file_names.filter((name: unknown): name is string => typeof name === "string");
         }
       } catch { /* Invalid review evidence never grants download access. */ }
     }
-    files = files.map(file => ({
+    const reviewedFiles = files.map(file => ({
       ...file,
       download_url: approvedNames.includes(file.name)
-        ? `https://archive.org/download/${encodeURIComponent(identifier)}/${file.name.split("/").map(encodeURIComponent).join("/")}`
+        ? `https://archive.org/download/${encodeURIComponent(candidate.identifier)}/${file.name.split("/").map(encodeURIComponent).join("/")}`
         : null,
     }));
-    const verified = files.some(file => Boolean(file.download_url));
-    results.push({
-      source: "internet_archive", identifier, title: doc.title || identifier, year: doc.year || null,
+    const verified = reviewedFiles.some(file => Boolean(file.download_url));
+    return {
+      source: "internet_archive",
+      identifier: candidate.identifier,
+      title: candidate.title,
+      year: candidate.doc.year || null,
+      collection: candidate.collections,
+      runtime_seconds: runtimeSeconds,
+      file_count: reviewedFiles.length,
+      score: candidate.score,
+      rejection_reason: verified ? null : reason || (evidenceJson ? "rights_evidence_did_not_approve_exact_file" : "rights_review_required"),
+      approved: verified,
       license_metadata: license,
       license_review_status: verified ? "approved" : "candidate_requires_human_review",
       availability_status: verified ? "free_verified" : "no_verified_free_source",
       rights_note: verified
         ? "This specific file has passed MovieFinder's documented rights review."
-        : "A matching video and license marker were found. Rights ownership and license applicability to this exact file still require review.",
-      files, source_page: `https://archive.org/details/${encodeURIComponent(identifier)}`,
-    });
-  }
-  return results;
+        : "Search match only. Direct downloads remain disabled until the exact file and applicable rights are approved.",
+      files: reviewedFiles,
+      source_page: `https://archive.org/details/${encodeURIComponent(candidate.identifier)}`,
+    };
+  });
 }
 async function searchLibraryOfCongressCandidates(query: string, year: string) {
   const search = new URL("https://www.loc.gov/film-and-videos/");
