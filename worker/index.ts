@@ -775,7 +775,7 @@ function candidateVideoFiles(files: unknown[]): Array<{name:string;format:string
 async function searchInternetArchiveCandidates(query: string, year: string, env: Env) {
   const search = new URL("https://archive.org/advancedsearch.php");
   const safeQuery = query.replace(/["\\\\]/g, " ").replace(/[():]/g, " ").trim();
-  const titleTerms = safeQuery.split(/\\s+/).filter(Boolean).slice(0, 8).join(" AND ");
+  const titleTerms = safeQuery.split(/\s+/).filter(Boolean).slice(0, 8).join(" AND ");
   search.searchParams.set("q", `mediatype:movies AND (title:"${safeQuery}" OR title:(${titleTerms}))`);
   for (const field of ["identifier", "title", "year", "licenseurl", "rights", "collection"]) search.searchParams.append("fl[]", field);
   search.searchParams.set("rows", "60");
@@ -795,7 +795,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
     seen.add(identifier.toLowerCase());
     const title = String(doc.title || identifier);
     const candidateTitle = normalizeTitle(title);
-    const candidateYear = String(doc.year || "").match(/(?:18|19|20|21)\\d{2}/)?.[0] || "";
+    const candidateYear = String(doc.year || "").match(/(?:18|19|20|21)\d{2}/)?.[0] || "";
     const yearMismatch = Boolean(year && candidateYear && candidateYear !== year);
     const titleMatch = isExactTitleMatch(query, title, year, doc.year)
       || (titleWords.length > 1 && titleWords.every(word => candidateTitle.includes(word)));
@@ -843,9 +843,9 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
     const runtimeSeconds = (() => {
       const numeric = Number(runtimeText);
       if (Number.isFinite(numeric) && numeric > 0) return numeric > 1000 ? numeric / 1000 : numeric;
-      const clock = runtimeText.match(/(?:(\\d+):)?(\\d{1,2}):(\\d{2})/);
+      const clock = runtimeText.match(/(?:(\d+):)?(\d{1,2}):(\d{2})/);
       if (clock) return (Number(clock[1] || 0) * 3600) + (Number(clock[2]) * 60) + Number(clock[3]);
-      const minutes = runtimeText.match(/(\\d+(?:\\.\\d+)?)\\s*(?:min|minutes?)/i);
+      const minutes = runtimeText.match(/(\d+(?:\.\d+)?)\s*(?:min|minutes?)/i);
       return minutes ? Number(minutes[1]) * 60 : null;
     })();
     const licenseValue = candidate.doc.licenseurl || candidate.doc.rights || metadata?.metadata?.licenseurl || metadata?.metadata?.rights;
