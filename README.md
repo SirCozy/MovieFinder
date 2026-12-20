@@ -41,6 +41,42 @@ Create a production build:
 npm run build
 ```
 
+## Cloudflare deployment (free-tier target)
+
+The production hosting target is Cloudflare Workers with Static Assets and D1. This avoids a sleeping application server: static frontend files are served at the edge, while API requests execute on Workers. The FastAPI backend remains in the repository as a local/reference implementation; the Cloudflare Worker in `worker/index.ts` is the deployment API.
+
+### Cloudflare resources
+
+- Worker: `moviefinder`
+- D1 database: `moviefinder-db`
+- D1 schema: `migrations/0001_initial.sql` (the initial schema has already been applied to the connected D1 database)
+- Worker configuration: `cloudflare.config.ts`
+
+The Worker implements the current API contract for health, TMDB metadata search, conservative Internet Archive candidate discovery, anonymous usage events, and protected admin analytics/rights-review endpoints. It does not expose direct movie download URLs.
+
+### Connect GitHub for deployment
+
+In the Cloudflare dashboard, open **Workers & Pages**, create a Worker from GitHub, and select `SirCozy/MovieFinder`. Use the repository root as the project path and `main` as the production branch. Configure:
+
+- Build command: `npm run build`
+- Deploy command: `cf deploy --prebuilt`
+- Node.js version: 22.19 or newer
+
+Cloudflare Workers Builds can then build and deploy each push to `main`. The GitHub Actions workflow separately runs the Python tests and frontend/Worker build.
+
+### Worker secrets
+
+After the Worker is created, add these as Worker secrets in its Settings, not as committed files:
+
+- `TMDB_API_KEY`: TMDB API Read Access Token. TMDB is metadata only.
+- `ADMIN_API_TOKEN`: a long, randomly generated secret used by the private `/admin` dashboard.
+
+Do not put either secret in `VITE_*` variables or commit them to GitHub. The frontend can use the same-origin API, so `VITE_API_BASE_URL` can remain empty.
+
+### Free-tier limits
+
+Cloudflare's current free allowances include 100,000 Worker requests per day, 10 ms CPU time per invocation, and D1 allowances of 5 million rows read/day, 100,000 rows written/day, and 5 GB total storage. Static asset requests are free and unlimited. Exceeding D1 daily row limits causes queries to fail until the daily reset, so indexes and bounded queries matter. These are free-tier limits, not an uptime or capacity guarantee; monitor usage before launch.
+
 ## Usage analytics (early foundation)
 
 The frontend sends an allow-listed set of anonymous events to the FastAPI backend. Configure `VITE_API_BASE_URL` in the frontend environment to point to the deployed backend. The private dashboard is available at `/admin`; it requires the backend `ADMIN_API_TOKEN` and never embeds that secret in the public app bundle. The dashboard shows aggregate events, anonymous session counts, daily activity, and feature usage. Analytics are not operational until the backend is deployed and configured with persistent storage. Read `backend/README.md` for SQLite storage, privacy boundaries, and deployment notes.
