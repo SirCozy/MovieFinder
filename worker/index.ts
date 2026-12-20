@@ -88,58 +88,77 @@ async function searchOpenCatalog(url: URL) {
   const query = (url.searchParams.get("query") || "").trim();
   const type = url.searchParams.get("type") === "tv" ? "tv" : "movie";
   if (query.length < 2 || query.length > 100) return error("Query must contain 2 to 100 characters.", 422);
-  const escaped = escapeSparql(query);
-  const typeFilter = type === "movie"
-    ? "wd:Q11424"
-    : "wd:Q5398426 wd:Q15416";
-  const typeClause = type === "movie"
-    ? "?item wdt:P31/wdt:P279* wd:Q11424."
-    : "?item wdt:P31/wdt:P279* ?mediaType. VALUES ?mediaType { wd:Q5398426 wd:Q15416 }";
-  const sparql = `
-SELECT DISTINCT ?item ?itemLabel ?itemDescription ?date ?imdb WHERE {
-  SERVICE wikibase:mwapi {
-    bd:serviceParam wikibase:api "EntitySearch";
-      wikibase:language "en";
-      mwapi:search "${escaped}";
-      mwapi:limit 25.
-    ?item wikibase:apiOutputItem mwapi:item.
-  }
-  ${typeClause}
-  OPTIONAL { ?item wdt:P577 ?date. }
-  OPTIONAL { ?item wdt:P345 ?imdb. }
-  SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
-}
-LIMIT 25
-`;
-  const endpoint = new URL("https://query.wikidata.org/sparql");
-  endpoint.searchParams.set("query", sparql);
-  endpoint.searchParams.set("format", "json");
-  const response = await fetch(endpoint, {
-    headers: { Accept: "application/sparql-results+json", "User-Agent": "MovieFinder/0.1 (metadata discovery)" },
-  });
-  if (!response.ok) return error("Open metadata provider is temporarily unavailable.", 502);
-  const payload = await response.json() as any;
-  const rows = payload?.results?.bindings || [];
-  const results = rows.map((row: any) => {
-    const qid = String(row.item?.value || "").split("/").pop() || "";
-    const date = row.date?.value || "";
-    return {
-      id: qid,
-      title: row.itemLabel?.value || "Untitled",
-      overview: row.itemDescription?.value || "",
-      release_date: date ? date.slice(0, 10) : null,
-      poster_url: null,
-      imdb_id: row.imdb?.value || null,
-      source: "wikidata",
-      source_url: row.item?.value || null,
-      artwork_source: null,
-    };
-  });
-  return Response.json({ provider: "wikidata", media_type: type, total_results: results.length, results }, {
-    headers: { "Cache-Control": "public, max-age=120, s-maxage=300" },
-  });
-}
 
+  // Use Wikidata's public MediaWiki API directly. The old SPARQL MWAPI
+  // service is not supported by the current Wikidata Query Service.
+  const searchUrl = new URL("https://www.wikidata.org/w/api.php");
+  searchUrl.searchParams.set("action", "wbsearchentities");
+  searchUrl.searchParams.set("search", query);
+  searchUrl.searchParams.set("language", "en");
+  searchUrl.searchParams.set("uselang", "en");
+  searchUrl.searchParams.set("type", "item");
+  searchUrl.searchParams.set("limit", "30");
+  searchUrl.searchParams.set("format", "json");
+
+  const headers = {
+    Accept: "application/json",
+    "User-Agent": "MovieFinder/0.1 (open metadata search; contact via project repository)",
+  };
+  const searchResponse = await fetch(searchUrl, { headers });
+  if (!searchResponse.ok) return error("Open metadata provider is temporarily unavailable.", 502);
+  const searchPayload = await searchResponse.json() as any;
+  const searchResults = Array.isArray(searchPayload?.search) ? searchPayload.search : [];
+  const ids = searchResults
+    .map((item: any) => String(item.id || ""))
+    .filter((id: string) => /^Q[1-9][0-9]*$/.test(id));
+
+  if (!ids.length) {
+    return json({ provider: "wikidata", media_type: type, total_results: 0, results: [] });
+  }
+
+  const entitiesUrl = new URL("https://www.wikidata.org/w/api.php");
+  entitiesUrl.searchParams.set("action", "wbgetentities");
+  entitiesUrl.searchParams.set("ids", ids.join("|"));
+  entitiesUrl.searchParams.set("props", "claims");
+  entitiesUrl.searchParams.set("languages", "en");
+  entitiesUrl.searchParams.set("format", "json");
+  const entitiesResponse = await fetch(entitiesUrl, { headers });
+  if (!entitiesResponse.ok) return error("Open metadata provider is temporarily unavailable.", 502);
+  const entitiesPayload = await entitiesResponse.json() as any;
+  const acceptedTypes = type === "movie"
+    ? new Set(["Q11424", "Q24869", "Q24862", "Q202866"])
+    : new Set(["Q5398426", "Q15416", "Q21191270"]);
+
+  const results = searchResults.flatMap((item: any) => {
+    const id = String(item.id || "");
+    const entity = entitiesPayload?.entities?.[id];
+    if (!entity || entity.missing !== undefined) return [];
+    const claims = entity.claims || {};
+    const instanceClaims = Array.isArray(claims.P31) ? claims.P31 : [];
+    const instanceTypes = instanceClaims
+      .map((claim: any) => claim?.mainsnak?.datavalue?.value?.id)
+      .filter((value: unknown): value is string => typeof value === "string");
+    if (!instanceTypes.some((value: string) => acceptedTypes.has(value))) return [];
+
+    const releaseClaim = Array.isArray(claims.P577) ? claims.P577[0] : null;
+    const releaseValue = releaseClaim?.mainsnak?.datavalue?.value?.time;
+    const imdbClaim = Array.isArray(claims.P345) ? claims.P345[0] : null;
+    const imdbValue = imdbClaim?.mainsnak?.datavalue?.value;
+    return [{
+      id,
+      title: item.label || id,
+      overview: item.description || "",
+      release_date: typeof releaseValue === "string" ? releaseValue.replace(/^\+/, "").slice(0, 10) : null,
+      poster_url: null,
+      imdb_id: typeof imdbValue === "string" ? imdbValue : null,
+      source: "wikidata",
+      source_url: `https://www.wikidata.org/wiki/${id}`,
+      artwork_source: null,
+    }];
+  });
+
+  return json({ provider: "wikidata", media_type: type, total_results: results.length, results }, 200);
+}
 async function searchMovies(url: URL, env: Env) {
   const query = (url.searchParams.get("query") || "").trim();
   const page = Number(url.searchParams.get("page") || "1");
