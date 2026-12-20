@@ -34,6 +34,8 @@ def deduplicate_candidates(candidates: list[dict]) -> list[dict]:
 
 def evaluate_rights_review(evidence: dict) -> dict:
     """Return a safe availability state from explicit, item-specific review evidence."""
+    if evidence.get("rejected") is True:
+        return {"availability_status": "no_verified_free_source", "license_review_status": "rejected", "missing_evidence": []}
     required_text = (
         "reviewer",
         "rights_authority_evidence",
@@ -57,13 +59,6 @@ def evaluate_rights_review(evidence: dict) -> dict:
             "availability_status": "no_verified_free_source",
             "license_review_status": "candidate_requires_human_review",
             "missing_evidence": missing,
-        }
-
-    if evidence.get("rejected") is True:
-        return {
-            "availability_status": "no_verified_free_source",
-            "license_review_status": "rejected",
-            "missing_evidence": [],
         }
 
     return {
