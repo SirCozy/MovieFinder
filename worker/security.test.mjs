@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker, {
   safeEqual,
-  authorized,
   safeVideoFiles,
   evaluateRights,
   markDonationVerified,
@@ -58,18 +57,21 @@ test("constant-time token comparison accepts only exact matches", () => {
   assert.equal(safeEqual("secret-token", "short"), false);
 });
 
-test("admin authorization requires a configured matching token", () => {
-  const request = new Request("https://example.test/api/v1/admin/security", {
-    headers: { "X-Admin-Token": "correct-token" },
-  });
-  assert.equal(authorized(request, { ADMIN_API_TOKEN: "correct-token" }), true);
-  assert.equal(authorized(request, { ADMIN_API_TOKEN: "different-token" }), false);
-  assert.equal(authorized(request, {}), false);
+test("admin access fails closed when GitHub OAuth is not configured", async () => {
+  const runtime = env({ ADMIN_API_TOKEN: "old-token" });
+  const status = await worker.fetch(new Request("https://example.test/api/v1/admin/auth/status"), runtime);
+  assert.deepEqual(await status.json(), { mode: "unconfigured", authenticated: false });
+  const response = await worker.fetch(
+    new Request("https://example.test/api/v1/admin/security", {
+      headers: { "X-Admin-Token": "old-token" },
+    }),
+    runtime,
+  );
+  assert.equal(response.status, 503);
 });
 
 test("GitHub OAuth mode disables the legacy admin token", async () => {
   const runtime = env({
-    ADMIN_API_TOKEN: "old-token",
     GITHUB_OAUTH_CLIENT_ID: "github-client-id",
     GITHUB_OAUTH_CLIENT_SECRET: "github-client-secret",
     ADMIN_GITHUB_USERNAME: "sircozy",
