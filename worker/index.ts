@@ -26,7 +26,7 @@ interface Env {
 }
 const ALLOWED_EVENTS = new Set([
   "page_view", "movie_search", "movie_open", "watchlist_add",
-  "watchlist_remove", "subtitle_search", "download_source_check", "player_open",
+  "watchlist_remove", "subtitle_search", "download_source_check", "player_open", "feedback_submit",
 ]);
 const LICENSE_MARKERS = [
   "creativecommons.org/publicdomain/zero/1.0",
