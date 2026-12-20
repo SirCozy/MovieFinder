@@ -80,7 +80,7 @@ export default function AdminDashboard() {
           </article>
           <article className="admin-panel">
             <div className="admin-panel-title"><div><Activity/><h2>Feature usage</h2></div></div>
-            {data.events_by_name.length ? <div className="event-chart">{data.events_by_name.map(item => <div className="event-row" key={item.event_name}><div><span>{item.event_name.replaceAll("_", " ")}</span><b>{item.count}</b></div><div className="bar-track"><i style={{width:`${Math.max(3, item.count / maxEvent * 100)}%`}}/></div></div>)}</div> : <p className="admin-empty">No events recorded yet.</p>}
+            {data.events_by_name.length ? <div className="event-chart">{data.events_by_name.map(item => <div className="event-row" key={item.event_name}><div><span>{item.event_name.replace(/_/g, " ")}</span><b>{item.count}</b></div><div className="bar-track"><i style={{width:`${Math.max(3, item.count / maxEvent * 100)}%`}}/></div></div>)}</div> : <p className="admin-empty">No events recorded yet.</p>}
           </article>
         </section>
         <p className="admin-footnote">Anonymous aggregate analytics only. This dashboard does not identify individual visitors or show their searches.</p>
