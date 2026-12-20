@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { trackEvent } from './analytics';
-import { Bookmark, Check, Clapperboard, Download, Film, Languages, Menu, Play, Search, Subtitles, X } from 'lucide-react';
+import { Bookmark, Check, Clapperboard, Download, Film, Heart, Languages, Menu, Play, Search, Subtitles, X } from 'lucide-react';
 
 type Movie = {
   id: string;
@@ -32,6 +32,8 @@ export default function App() {
   const [menu, setMenu] = useState(false);
   const [loading, setLoading] = useState(false);
   const [searchError, setSearchError] = useState('');
+  const [supportOpen, setSupportOpen] = useState(false);
+  const [supportAmount, setSupportAmount] = useState(1000);
 
   useEffect(() => { trackEvent('page_view'); }, []);
 
@@ -101,8 +103,9 @@ export default function App() {
     {!loading && !searchError && query.trim().length >= 2 && visible.length === 0 && <div className="empty"><Film/><h3>{tab === 'My watchlist' ? 'Nothing saved from this search' : 'No matching titles found'}</h3><p>Try another title or switch between Movies and TV Shows.</p></div>}
     {tab === 'My watchlist' && query.trim().length < 2 && <div className="empty"><Bookmark/><h3>Your watchlist</h3><p>Search for a title and save it here.</p></div>}
     </section>
-    <section className="value"><div><Download/><b>Honest availability</b><p>We only label a download free when permission is verified.</p></div><div><Subtitles/><b>Subtitles made simple</b><p>Subtitle discovery will be connected separately.</p></div><div><Play/><b>Your library, your way</b><p>Keep favourites and continue watching.</p></div></section></main>
-    <footer><span className="brand"><span className="mark"><Clapperboard size={16}/></span>movie<span>finder</span></span><span>Open metadata preview · Download sources not connected</span></footer>
+    <section className="value"><div><Download/><b>Honest availability</b><p>We only label a download free when permission is verified.</p></div><div><Subtitles/><b>Subtitles made simple</b><p>Subtitle discovery will be connected separately.</p></div><div><Play/><b>Your library, your way</b><p>Keep favourites and continue watching.</p></div></section><section className="support-section"><div><small>KEEP MOVIEFINDER INDEPENDENT</small><h2>Enjoying MovieFinder?</h2><p>Voluntary support helps cover hosting, maintenance, and future improvements. The core experience will remain available without a subscription.</p></div><button onClick={() => setSupportOpen(true)}><Heart size={16}/> Support the developer</button></section></main>
+    <footer><span className="brand"><span className="mark"><Clapperboard size={16}/></span>movie<span>finder</span></span><span>Open metadata preview · Download sources not connected</span><button className="footer-support" onClick={() => setSupportOpen(true)}>Support MovieFinder</button></footer>
+    {supportOpen && <div className="overlay" onClick={() => setSupportOpen(false)}><section className="support-modal" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSupportOpen(false)}><X/></button><Heart size={25}/><small>VOLUNTARY CONTRIBUTION</small><h2>Support MovieFinder</h2><p>Your contribution helps pay for hosting, maintenance, and new features. It is completely optional. No subscription and no special treatment for contributors.</p><div className="support-amounts">{[500,1000,2000,5000].map(amount => <button key={amount} className={supportAmount === amount ? 'selected' : ''} onClick={() => setSupportAmount(amount)}>₦{amount.toLocaleString('en-NG')}</button>)}</div><p className="support-note">Secure Paystack checkout is being prepared. No payment is collected in this preview.</p><button className="support-disabled" disabled>Payments coming soon</button></section></div>}
     {selected && <div className="overlay" onClick={() => setSelected(null)}><section className="modal" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSelected(null)}><X/></button>{selected.poster && <img className="modal-poster" src={selected.poster} alt=""/>}<div className="modal-content"><small>{selected.year || 'Release year unavailable'} · {selected.genre}</small><h2>{selected.title}</h2><p>{selected.summary}</p><div className="status"><b>No verified free source found</b><p>MovieFinder has not confirmed an authorized free download for this title. This does not mean it is premium. We still need to check source permissions.</p><button onClick={() => {setSelected(null); trackEvent('download_source_check');}}><Search size={16}/> Check authorized sources</button></div><div className="subtitles"><b><Languages size={16}/> Subtitles</b><p>Subtitle availability has not been checked for this title yet.</p></div>{selected.sourceUrl && <a className="source-link" href={selected.sourceUrl} target="_blank" rel="noreferrer">View metadata source ↗</a>}<button className="save-wide" onClick={() => toggle(selected.id)}><Bookmark size={16}/> {saved.includes(selected.id) ? 'Saved to watchlist' : 'Add to watchlist'}</button></div></section></div>}
   </div>;
 }
