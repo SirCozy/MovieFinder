@@ -721,10 +721,11 @@ async function searchMovies(url: URL, env: Env) {
     })),
   });
 }
-function candidateVideoFiles(files: unknown[]): Array<{name:string;format:string;size_bytes:number|null;quality:string}> {
+function candidateVideoFiles(files: unknown[]): Array<{name:string;format:string;size_bytes:number|null;quality:string;download_url:string|null}> {
   return safeVideoFiles(files).map(file => ({
     ...file,
     quality: file.name.match(/(?:2160p|4k|1080p|720p|480p|360p)/i)?.[0]?.toUpperCase() || "Unspecified",
+    download_url: null,
   })).sort((a,b) => {
     const rank = (q:string) => ({ "4K":5, "2160P":5, "1080P":4, "720P":3, "480P":2, "360P":1 }[q] || 0);
     return rank(b.quality)-rank(a.quality) || (b.size_bytes || 0)-(a.size_bytes || 0);
@@ -807,7 +808,7 @@ async function searchLibraryOfCongressCandidates(query: string, year: string) {
       availability_status: "no_verified_free_source",
       rights_note: "Library of Congress catalogue match. Check the item's rights advisory and individual file terms before downloading or redistributing.",
       files: [],
-      source_page: String(doc.id || doc.url || "https://www.loc.gov/film-and-videos/"),
+      source_page: String(doc.id || doc.url || "https://www.loc.gov/film-and-videos/").replace(/^http:\\/\\//i, "https://"),
     }));
 }
 async function searchDownloadCandidates(url: URL, env: Env) {
