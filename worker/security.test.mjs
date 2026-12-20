@@ -308,12 +308,33 @@ test("analytics rejects unapproved event names before writing", async () => {
     new Request("https://example.test/api/v1/analytics/events", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ event_name: "admin_escalation", anonymous_session_id: "session-1" }),
+      body: JSON.stringify({ event_name: "admin_escalation", anonymous_session_id: "550e8400-e29b-41d4-a716-446655440000" }),
     }),
     { DB: db },
   );
   assert.equal(response.status, 422);
   assert.equal(db.writes.length, 0);
+});
+
+test("analytics rejects non-UUID session identifiers", async () => {
+  const db = new FakeD1();
+  const response = await worker.fetch(new Request("https://example.test/api/v1/analytics/events", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ event_name: "page_view", anonymous_session_id: "session-1" }),
+  }), { DB: db });
+  assert.equal(response.status, 422);
+});
+
+test("analytics filters known link-preview bots without counting them as sessions", async () => {
+  const db = new FakeD1();
+  const response = await worker.fetch(new Request("https://example.test/api/v1/analytics/events", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "User-Agent": "WhatsApp/2.24 LinkPreview" },
+    body: JSON.stringify({ event_name: "page_view", anonymous_session_id: "550e8400-e29b-41d4-a716-446655440000" }),
+  }), { DB: db });
+  assert.equal(response.status, 202);
+  assert.equal((await response.json()).status, "ignored");
+  assert.equal(db.writes.some(item => item.sql.includes("usage_events")), false);
 });
 
 test("payment verification rejects mismatched amount and does not mark donation successful", async () => {
