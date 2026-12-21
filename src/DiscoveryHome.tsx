@@ -39,7 +39,7 @@ function ShelfGrid({ shelf, onOpen, onAnime, onViewAll, expanded = false }: {
     </div>
     {items.length ? <div className="grid discover-grid">{items.map((item, index) =>
       <DiscoveryCard key={item.id} item={item} index={index} anime={shelf.anime} onOpen={onOpen} onAnime={onAnime}/>
-    )}</div> : <p className="discover-empty">{shelf.emptyMessage || "Couldn't load this section. Try refreshing."}</p>}
+    )}</div> : <p className="discover-empty">{shelf.emptyMessage || 'This shelf is not available right now.'}</p>}
   </section>;
 }
 
@@ -67,9 +67,9 @@ export default function DiscoveryHome({category,onOpen,onAnime}:Props) {
     : [{key:'trending_movies',title:'Trending Movies',eyebrow:'TRENDING NOW',items:shelves.trending_movies||[]}];
   const filterType = (items: DiscoveryItem[]) => items.filter(item => item.media_type === category);
   const lower:Shelf[]=[
-    {key:'recently_released',title:'Recently Released',eyebrow:'FRESHLY OUT',items:filterType(shelves.recently_released||[])},
-    {key:'free_to_watch',title:'Free to Watch',eyebrow:'FREE & VERIFIED',items:filterType(shelves.free_to_watch||[]),emptyMessage:'No verified titles yet. Check back soon.'},
-    {key:'recently_added',title:'Recently Added',eyebrow:'NEWLY ADDED',items:filterType(shelves.recently_added||[]),emptyMessage:'Nothing here for now. Check back later.'},
+    {key:'recently_released',title:'New Releases',eyebrow:'RECENTLY RELEASED',items:filterType(shelves.recently_released||[])},
+    {key:'free_to_watch',title:'Free to Watch',eyebrow:'RIGHTS VERIFIED IN OUR CATALOG',items:filterType(shelves.free_to_watch||[]),emptyMessage:'Verified free-to-use titles will appear here after review.'},
+    {key:'recently_added',title:'Recently Added',eyebrow:'NEWLY APPROVED BY MOVIEFINDER',items:filterType(shelves.recently_added||[]),emptyMessage:'Newly approved titles from the last 30 days will appear here.'},
     {key:'popular',title:'Popular Picks',eyebrow:'MORE TO EXPLORE',items:filterType(shelves.popular||[])},
   ];
   const allShelves=[...upper,...lower];

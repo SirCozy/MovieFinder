@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Activity, BarChart3, CalendarDays, Heart, KeyRound, RefreshCw, Users, Megaphone, Trash2, ShieldAlert } from "lucide-react";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
-type RightsReview = { source:string; identifier:string; review_status:string; availability_status:string; created_at:string };
+type RightsReview = { source:string; identifier:string; media_type?:string; provider?:string|null; external_id?:string|null; episode_label?:string|null; download_count?:number; review_status:string; availability_status:string; created_at:string };
 type Feedback = { id:number; category:string; message:string; contact_email:string|null; status:string; created_at:string };
 type Sponsor = { id:number; placement_key:string; sponsor_name:string; label:string; creative_url:string; destination_url:string; is_enabled:number; starts_at:string|null; ends_at:string|null };
 type Security = {
@@ -31,7 +31,7 @@ export default function AdminDashboard() {
   const [rightsReviews, setRightsReviews] = useState<RightsReview[]>([]);
   const [rightsBusy, setRightsBusy] = useState(false);
   const [rightsMessage, setRightsMessage] = useState("");
-  const [rightsDraft, setRightsDraft] = useState({source:"internet_archive",identifier:"",reviewer:"",rights_authority_evidence:"",license_text:"",file_inspection_note:"",approved_file_names:"",rights_confirmed:false,license_applies_to_file:false,attribution_reviewed:false});
+  const [rightsDraft, setRightsDraft] = useState({source:"internet_archive",media_type:"movie",provider:"tmdb",external_id:"",title:"",episode_label:"",identifier:"",reviewer:"",rights_authority_evidence:"",license_text:"",file_inspection_note:"",approved_file_names:"",rights_confirmed:false,license_applies_to_file:false,attribution_reviewed:false});
   const [security, setSecurity] = useState<Security | null>(null);
   const [reports, setReports] = useState<ReportsData | null>(null);
   const [sponsorBusy, setSponsorBusy] = useState(false);
@@ -90,6 +90,7 @@ export default function AdminDashboard() {
     event.preventDefault(); setRightsBusy(true); setRightsMessage("");
     try {
       const evidence = {
+        title: rightsDraft.title.trim(),
         reviewer: rightsDraft.reviewer.trim(),
         rights_authority_evidence: rightsDraft.rights_authority_evidence.trim(),
         license_text: rightsDraft.license_text.trim(),
@@ -100,7 +101,7 @@ export default function AdminDashboard() {
         attribution_reviewed: rightsDraft.attribution_reviewed,
         approved_file_names: rightsDraft.approved_file_names.split("\n").map(name=>name.trim()).filter(Boolean),
       };
-      const response=await fetch(`${API_BASE}/api/v1/admin/rights-reviews`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({source:rightsDraft.source,identifier:rightsDraft.identifier.trim(),evidence})});
+      const response=await fetch(`${API_BASE}/api/v1/admin/rights-reviews`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({source:rightsDraft.source,media_type:rightsDraft.media_type,provider:rightsDraft.provider,external_id:rightsDraft.external_id.trim(),episode_label:rightsDraft.episode_label.trim()||null,identifier:rightsDraft.identifier.trim(),evidence})});
       const result=await response.json() as {detail?:string;availability_status?:string};
       if(!response.ok) throw new Error(result.detail || "Could not save rights review.");
       setRightsMessage(result.availability_status==="free_verified"?"Approved. Only the listed, reviewed files can now show direct download links.":"Saved as pending. Complete all evidence and confirmations before downloads can be enabled.");
@@ -223,7 +224,12 @@ export default function AdminDashboard() {
           <p className="admin-empty">Only approve a file after checking the actual rights holder or authoritative license, confirming that the license covers this exact file, and inspecting the media. Approval enables direct links only for the filenames entered below.</p>
           <form className="sponsor-form" onSubmit={saveRightsReview}>
             <label>Source<select value={rightsDraft.source} onChange={e=>setRightsDraft({...rightsDraft,source:e.target.value})}><option value="internet_archive">Internet Archive</option></select></label>
-            <label>Source identifier<input required value={rightsDraft.identifier} onChange={e=>setRightsDraft({...rightsDraft,identifier:e.target.value})} placeholder="Internet Archive identifier"/></label>
+            <label>Media type<select value={rightsDraft.media_type} onChange={e=>{const media_type=e.target.value;setRightsDraft({...rightsDraft,media_type,provider:media_type==="anime"?"anilist":"tmdb"});}}><option value="movie">Movie</option><option value="tv">TV show</option><option value="anime">Anime</option></select></label>
+            <label>Metadata provider<select value={rightsDraft.provider} onChange={e=>setRightsDraft({...rightsDraft,provider:e.target.value})}><option value="tmdb">TMDB</option><option value="anilist">AniList</option></select></label>
+            <label>External metadata ID<input value={rightsDraft.external_id} onChange={e=>setRightsDraft({...rightsDraft,external_id:e.target.value})} placeholder={rightsDraft.media_type==="anime"?"AniList ID, e.g. 1":"TMDB ID"} required/></label>
+            <label>Title<input required maxLength={180} value={rightsDraft.title} onChange={e=>setRightsDraft({...rightsDraft,title:e.target.value})} placeholder="Exact movie, series or anime title"/></label>
+            <label>Episode label (optional)<input maxLength={80} value={rightsDraft.episode_label} onChange={e=>setRightsDraft({...rightsDraft,episode_label:e.target.value})} placeholder="EP 01 / Season 1 Episode 1"/></label>
+            <label>Internet Archive identifier<input required value={rightsDraft.identifier} onChange={e=>setRightsDraft({...rightsDraft,identifier:e.target.value})} placeholder="Exact Archive identifier"/></label>
             <label>Reviewer<input required value={rightsDraft.reviewer} onChange={e=>setRightsDraft({...rightsDraft,reviewer:e.target.value})}/></label>
             <label>Rights-holder / authoritative evidence<textarea required value={rightsDraft.rights_authority_evidence} onChange={e=>setRightsDraft({...rightsDraft,rights_authority_evidence:e.target.value})} placeholder="Link or explanation establishing who owns the rights and their authority"/></label>
             <label>Exact license text<textarea required value={rightsDraft.license_text} onChange={e=>setRightsDraft({...rightsDraft,license_text:e.target.value})}/></label>
@@ -235,7 +241,7 @@ export default function AdminDashboard() {
             <button className="admin-refresh" disabled={rightsBusy}>{rightsBusy?"Saving…":"Save rights review"}</button>
           </form>
           {rightsMessage && <p className="admin-empty">{rightsMessage}</p>}
-          <div className="sponsor-list">{rightsReviews.length?rightsReviews.slice(0,20).map((item,index)=><article key={item.source+item.identifier+index}><div><b>{item.identifier}</b><small>{item.source} · {item.availability_status} · {item.review_status}</small></div></article>):<p className="admin-empty">No rights reviews recorded yet.</p>}</div>
+          <div className="sponsor-list">{rightsReviews.length?rightsReviews.slice(0,20).map((item,index)=><article key={item.source+item.identifier+index}><div><b>{item.identifier}</b><small>{item.media_type||"movie"} · {item.provider||"legacy"} {item.external_id||""} · {item.availability_status} · {item.review_status} · {item.download_count||0} downloads</small></div></article>):<p className="admin-empty">No rights reviews recorded yet.</p>}</div>
         </section>
 
         <section className="admin-panel sponsor-admin">

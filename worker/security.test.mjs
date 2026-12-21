@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import worker, {
   safeEqual,
   safeVideoFiles,
+  archiveDownloadUrl,
   normalizeTitle,
   isExactTitleMatch,
   mapCinemetaMeta,
@@ -146,7 +147,7 @@ test("catalog uses TMDB for both movie and TV search when the secret is configur
   const requests = [];
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(String(input));
-    requests.push({ url, authorization: new Headers(init.headers).get("Authorization") });
+    requests.push({ url, authorization: new Headers(init.headers).get("Authorization"), signal: init.signal });
     const tv = url.pathname.endsWith("/search/tv");
     return new Response(JSON.stringify({
       page: 1,
@@ -173,7 +174,9 @@ test("catalog uses TMDB for both movie and TV search when the secret is configur
       assert.equal(payload.results[0].title, expectedTitle);
       assert.equal(payload.results[0].source, "tmdb");
       assert.ok(payload.results[0].poster_url.startsWith("https://image.tmdb.org/t/p/w500/"));
-      assert.ok(requests.some(request => request.url.pathname === path && request.authorization === "Bearer test-bearer-token"));
+      const request = requests.find(item => item.url.pathname === path && item.authorization === "Bearer test-bearer-token");
+      assert.ok(request);
+      assert.ok(request.signal instanceof AbortSignal, "TMDB requests must have an explicit timeout signal");
     }
   } finally { globalThis.fetch = originalFetch; }
 });
@@ -588,4 +591,142 @@ test("daily report cron ignores unrelated schedules", async () => {
   const db = new FakeD1();
   await worker.scheduled({ cron: "0 * * * *", scheduledTime: Date.parse("2026-12-21T00:00:00.000Z") }, { DB: db }, {});
   assert.equal(db.dailyReports.length, 0);
+});
+
+test("Archive direct-download URLs encode exact filenames and reject unsafe paths", () => {
+  assert.equal(archiveDownloadUrl("public-domain-film", "Season 1/Episode #1.mp4"),
+    "https://archive.org/download/public-domain-film/Season%201/Episode%20%231.mp4");
+  assert.equal(archiveDownloadUrl("../other-item", "film.mp4"), null);
+  assert.equal(archiveDownloadUrl("public-domain-film", "../private.mp4"), null);
+  assert.equal(archiveDownloadUrl("public-domain-film", "folder\\\\private.mp4"), null);
+});
+
+test("direct download endpoint redirects only approved D1 files and increments its counter", async () => {
+  let downloadCount = 0;
+  const db = {
+    prepare(sql) {
+      return {
+        bind() { return this; },
+        async first() {
+          if (sql.includes("SELECT request_count FROM api_rate_limits")) return { request_count: 1 };
+          if (sql.includes("SELECT f.id, f.filename, r.identifier")) return { id: 7, filename: "feature-film.mp4", identifier: "public-domain-film" };
+          return null;
+        },
+        async run() {
+          if (sql.includes("UPDATE approved_media_files")) downloadCount++;
+          return { success: true, meta: { changes: 1 } };
+        },
+      };
+    },
+  };
+  const response = await worker.fetch(new Request("https://example.test/api/v1/download/7"), { DB: db });
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get("Location"), "https://archive.org/download/public-domain-film/feature-film.mp4");
+  assert.equal(downloadCount, 1);
+});
+
+test("direct download endpoint does not redirect an unapproved or missing file", async () => {
+  let downloadCount = 0;
+  const db = {
+    prepare(sql) {
+      return {
+        bind() { return this; },
+        async first() {
+          if (sql.includes("SELECT request_count FROM api_rate_limits")) return { request_count: 1 };
+          return null;
+        },
+        async run() {
+          if (sql.includes("UPDATE approved_media_files")) downloadCount++;
+          return { success: true, meta: { changes: 1 } };
+        },
+      };
+    },
+  };
+  const response = await worker.fetch(new Request("https://example.test/api/v1/download/999"), { DB: db });
+  assert.equal(response.status, 404);
+  assert.equal(downloadCount, 0);
+});
+
+
+test("Archive candidates survive a missing approved-file table and expose partial failures", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.hostname === "archive.org" && url.pathname === "/advancedsearch.php") {
+      return new Response(JSON.stringify({ response: { docs: [{
+        identifier: "night-of-the-living-dead-1968-english",
+        title: "Night of the Living Dead",
+        year: "1968",
+        collection: ["publicdomainmovies"],
+        rights: "Public Domain",
+      }] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.hostname === "archive.org" && url.pathname.startsWith("/metadata/")) {
+      return new Response(JSON.stringify({ metadata: { rights: "Public Domain", runtime: "96 min" }, files: [
+        { name: "night-of-the-living-dead.mp4", format: "MPEG4", size: "1000000" },
+      ] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.hostname === "www.loc.gov" || url.hostname === "commons.wikimedia.org") throw new Error("provider unavailable");
+    throw new Error("Unexpected provider URL: " + url.href);
+  };
+  const base = new FakeD1();
+  const db = {
+    prepare(sql) {
+      if (sql.includes("approved_media_files")) {
+        return { bind() { return this; }, async all() { throw new Error("no such table: approved_media_files"); } };
+      }
+      return base.prepare(sql);
+    },
+  };
+  try {
+    const response = await worker.fetch(
+      new Request("https://example.test/api/v1/download-candidates?query=Night%20of%20the%20Living%20Dead&year=1968&type=movie"),
+      { DB: db },
+    );
+    const payload = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(payload.provider_status.internet_archive, "partial");
+    assert.match(payload.provider_errors.internet_archive, /approved-file database/i);
+    const candidate = payload.results.find(item => item.identifier === "night-of-the-living-dead-1968-english");
+    assert.ok(candidate, "Archive candidate should remain visible when the D1 approval table is unavailable");
+    assert.equal(candidate.files.length, 1);
+    assert.equal(candidate.files[0].download_url, null, "D1 lookup failure must never grant a download");
+    assert.equal(candidate.rejection_reason, "approved_file_lookup_unavailable");
+    assert.equal(payload.provider_status.library_of_congress, "unavailable");
+    assert.equal(payload.provider_status.wikimedia_commons, "unavailable");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("Archive metadata failures are visible as partial results instead of a false empty search", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(String(input));
+    if (url.hostname === "archive.org" && url.pathname === "/advancedsearch.php") {
+      return new Response(JSON.stringify({ response: { docs: [{
+        identifier: "night-of-the-living-dead-1968-english",
+        title: "Night of the Living Dead",
+        year: "1968",
+      }] } }), { status: 200 });
+    }
+    if (url.hostname === "archive.org" && url.pathname.startsWith("/metadata/")) {
+      assert.ok(init.signal instanceof AbortSignal, "each Archive metadata request must have its own timeout signal");
+      throw new Error("upstream timeout");
+    }
+    if (url.hostname === "www.loc.gov" || url.hostname === "commons.wikimedia.org") throw new Error("provider unavailable");
+    throw new Error("Unexpected provider URL: " + url.href);
+  };
+  try {
+    const response = await worker.fetch(
+      new Request("https://example.test/api/v1/download-candidates?query=Night%20of%20the%20Living%20Dead&year=1968&type=movie"),
+      env(),
+    );
+    const payload = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(payload.provider_status.internet_archive, "partial");
+    assert.match(payload.provider_errors.internet_archive, /metadata timed out or failed/i);
+    const candidate = payload.results.find(item => item.identifier === "night-of-the-living-dead-1968-english");
+    assert.ok(candidate);
+    assert.equal(candidate.metadata_error, "metadata_timeout_or_network_error");
+    assert.equal(candidate.files.length, 0);
+  } finally { globalThis.fetch = originalFetch; }
 });

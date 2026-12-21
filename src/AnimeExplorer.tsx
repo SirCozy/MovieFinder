@@ -6,6 +6,7 @@ type Anime = {
   genre?: string; poster_url?: string | null; source_url?: string | null;
   imdb_rating?: string | null; runtime?: string | null; anime_status?: string;
 };
+type VerifiedFile = { id:number; filename:string; name:string; format?:string|null; size_bytes:number|null; episode_label?:string|null; download_url:string };
 type Candidate = {
   title: string; availability_status: string; license_review_status: string;
   source_page: string; rights_note?: string;
@@ -31,6 +32,10 @@ export default function AnimeExplorer({onBack}:{onBack:()=>void}) {
   const [candidateError,setCandidateError]=useState('');
   const [candidates,setCandidates]=useState<Candidate[]>([]);
   const [sourceChecked,setSourceChecked]=useState(false);
+  const [verifiedAnime,setVerifiedAnime]=useState<Anime[]>([]);
+  const [verifiedFiles,setVerifiedFiles]=useState<VerifiedFile[]>([]);
+  const [verifiedLoading,setVerifiedLoading]=useState(true);
+  const [verifiedError,setVerifiedError]=useState('');
   const [saved,setSaved]=useState<string[]>(()=>{try{return JSON.parse(localStorage.getItem('moviefinder-anime-watchlist')||'[]')}catch{return []}});
   useEffect(()=>{try{localStorage.setItem('moviefinder-anime-watchlist',JSON.stringify(saved))}catch{}},[saved]);
   useEffect(()=>{
@@ -52,10 +57,36 @@ export default function AnimeExplorer({onBack}:{onBack:()=>void}) {
     },350);
     return()=>{window.clearTimeout(timer);controller.abort()};
   },[query,page]);
+  useEffect(()=>{
+    const controller=new AbortController();
+    fetch(`${API_BASE}/api/v1/anime/verified`,{signal:controller.signal})
+      .then(async response=>{const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail||'Could not load verified anime.');return data;})
+      .then(data=>{
+        const results:Anime[]=Array.isArray(data.results)?data.results as Anime[]:[];
+        const unique=new Map<string,Anime>();
+        for(const item of results)unique.set(item.id,item);
+        setVerifiedAnime(Array.from(unique.values()));
+      })
+      .catch(()=>{if(!controller.signal.aborted){setVerifiedAnime([]);setVerifiedError('Verified anime is temporarily unavailable. Try again later.');}})
+      .finally(()=>{if(!controller.signal.aborted)setVerifiedLoading(false);});
+    return ()=>controller.abort();
+  },[]);
+  useEffect(()=>{
+    if(!selected){setVerifiedFiles([]);return;}
+    const match=selected.id.match(/^anilist-([1-9][0-9]{0,9})$/);
+    if(!match){setVerifiedFiles([]);return;}
+    const controller=new AbortController();
+    setVerifiedFiles([]);
+    fetch(`${API_BASE}/api/v1/anime/verified?external_id=${match[1]}`,{signal:controller.signal})
+      .then(async response=>{const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail||'Could not load approved episodes.');return data;})
+      .then(data=>setVerifiedFiles((Array.isArray(data.results)?data.results:[]).flatMap((item:any)=>Array.isArray(item.files)?item.files:[])))
+      .catch(()=>{if(!controller.signal.aborted)setVerifiedFiles([]);});
+    return ()=>controller.abort();
+  },[selected]);
   const checkSources=async(anime:Anime)=>{
     setChecking(true);setCandidateError('');setCandidates([]);setSourceChecked(false);
     try{
-      const params=new URLSearchParams({query:anime.title,...(anime.release_date?{year:anime.release_date.slice(0,4)}:{})});
+      const params=new URLSearchParams({query:anime.title,type:"anime",external_id:anime.id.replace(/^anilist-/,""),...(anime.release_date?{year:anime.release_date.slice(0,4)}:{})});
       const response=await fetch(`${API_BASE}/api/v1/download-candidates?${params}`);
       const data=await response.json().catch(()=>({}));
       if(!response.ok)throw new Error(data.detail||'Could not check free sources.');
@@ -69,6 +100,12 @@ export default function AnimeExplorer({onBack}:{onBack:()=>void}) {
     <header><a className="brand" href="#top" onClick={e=>{e.preventDefault();onBack()}}><span className="mark"><Film size={20}/></span>movie<span>finder</span></a><nav><button onClick={onBack}>Movies & TV</button><button className="active">Anime</button></nav><button className="watch" onClick={onBack}><ArrowLeft size={16}/> Back</button></header>
     <main id="top">
       <section className="hero anime-hero"><div className="hero-copy"><small>ANIME · AD-FREE</small><h1>Find your next anime.</h1><p>Search for anime, check out what's popular, and see which ones have free downloads.</p><div className="search"><Search/><input value={query} onChange={e=>{setQuery(e.target.value);setPage(1)}} placeholder="Search by English or Japanese title" aria-label="Search anime"/></div><div className="quick-searches"><span>Try</span>{['Naruto','One Piece','Frieren','Your Name'].map(name=><button key={name} onClick={()=>{setQuery(name);setPage(1)}}>{name}</button>)}</div></div></section>
+      <section className="collection verified-anime-shelf">
+        <div className="heading"><div><small>FILE-SPECIFIC RIGHTS APPROVAL</small><h2>Verified Free-to-Watch Anime</h2><p>Only anime with approved, individually reviewed files appear here.</p></div></div>
+        {verifiedLoading&&<div className="search-state"><span className="loader"/> Loading verified anime...</div>}
+        {!verifiedLoading&&verifiedError&&<p className="search-message error">{verifiedError}</p>}{!verifiedLoading&&!verifiedError&&verifiedAnime.length===0&&<p className="anime-unavailable">No anime episodes or files have passed MovieFinder's rights review yet. This shelf will update when an approved file is added.</p>}
+        <div className="grid anime-grid">{verifiedAnime.map(item=><article className="movie" key={item.id+'-'+item.title} onClick={()=>{setSelected(item);setCandidates([]);setCandidateError('');setSourceChecked(false);}}><div className="poster"><Poster src={item.poster_url} title={item.title}/></div><h3>{item.title}</h3><p>{item.release_date?.slice(0,4)||'Year unavailable'} · Verified anime</p><div className="meta"><span>Approved files</span><b>Free download</b></div></article>)}</div>
+      </section>
       <section className="collection"><div className="heading"><div><small>FROM ANILIST</small><h2>{query.trim().length>=2?'Anime search results':'Trending right now'}</h2><p>{query.trim().length>=2?`Results for “${query.trim()}”`:'Popular picks from the anime community.'}</p></div></div>
         {loading&&<div className="search-state"><span className="loader"/> Searching anime...</div>}
         {error&&<div className="search-message error">{error}</div>}
@@ -79,6 +116,6 @@ export default function AnimeExplorer({onBack}:{onBack:()=>void}) {
         {totalPages>1&&query.trim().length>=2&&<div className="pagination"><button disabled={page<=1} onClick={()=>setPage(p=>p-1)}>Previous</button><span>Page {page} of {totalPages}</span><button disabled={page>=totalPages} onClick={()=>setPage(p=>p+1)}>Next</button></div>}
       </section>
     </main>
-    {selected&&<div className="overlay" onClick={()=>setSelected(null)}><section className="modal anime-detail" onClick={e=>e.stopPropagation()}><button className="close" onClick={()=>setSelected(null)}><X/></button><Poster src={selected.poster_url} title={selected.title}/><div className="modal-content"><small>{selected.release_date?.slice(0,4)||'Release year unavailable'} · {selected.genre||'Anime'}</small><h2>{selected.title}</h2><p>{selected.overview||'No synopsis is available yet.'}</p><div className="status"><b>Free download availability</b><p>We check each file before making it available to download.</p><button disabled={checking} onClick={()=>void checkSources(selected)}><Search size={16}/>{checking?' Checking sources...':' Find free downloads'}</button></div>{candidateError&&<p className="search-message error">{candidateError}</p>}{!checking&&!sourceChecked&&!candidateError&&<p className="anime-unavailable">Check for available downloads.</p>}{!checking&&sourceChecked&&candidates.length===0&&!candidateError&&<p className="anime-unavailable">No free download available right now.</p>}{candidates.map((candidate,i)=><div className="anime-source" key={i}><b>{candidate.title}</b><p>{candidate.availability_status==='free_verified'?'Free download available.':candidate.rights_note||"This download hasn't been approved yet."}</p>{candidate.availability_status==='free_verified'&&candidate.files?.filter(file=>file.download_url).map(file=><a className="download-file" key={file.name} href={file.download_url!} target="_blank" rel="noreferrer"><Download size={15}/>{file.quality||file.name}</a>)}<a className="source-page-link" href={candidate.source_page} target="_blank" rel="noreferrer">Check source</a></div>)}<button className="save-wide" onClick={()=>setSaved(old=>old.includes(selected.id)?old.filter(id=>id!==selected.id):[selected.id,...old])}><Bookmark size={16}/>{isSaved?'Saved anime':'Save anime'}</button>{selected.source_url&&<a className="source-link" href={selected.source_url} target="_blank" rel="noreferrer">AniList page ↗</a>}</div></section></div>}
+    {selected&&<div className="overlay" onClick={()=>setSelected(null)}><section className="modal anime-detail" onClick={e=>e.stopPropagation()}><button className="close" onClick={()=>setSelected(null)}><X/></button><Poster src={selected.poster_url} title={selected.title}/><div className="modal-content"><small>{selected.release_date?.slice(0,4)||'Release year unavailable'} · {selected.genre||'Anime'}</small><h2>{selected.title}</h2><p>{selected.overview||'No synopsis is available yet.'}</p>{verifiedFiles.length>0&&<div className="status verified-episode-list"><b>Verified episodes and files</b><p>These exact files have passed MovieFinder's rights review.</p>{verifiedFiles.map(file=><div className="source-file" key={file.id}><p><b>{file.episode_label||file.filename}</b><span>{file.format||'Video'}{file.size_bytes?` · ${(file.size_bytes/1048576).toFixed(1)} MB`:''}</span></p><a className="download-file" href={file.download_url.startsWith("/") ? `${API_BASE}${file.download_url}` : file.download_url} target="_blank" rel="noopener noreferrer"><Download size={15}/> Download file</a><p className="source-instruction">On mobile, if the video opens in the player, long-press the Download file link and choose Download link.</p></div>)}</div>}<div className="status"><b>Free download availability</b><p>We check each file before making it available to download.</p><button disabled={checking} onClick={()=>void checkSources(selected)}><Search size={16}/>{checking?' Checking sources...':' Find free downloads'}</button></div>{candidateError&&<p className="search-message error">{candidateError}</p>}{!checking&&!sourceChecked&&!candidateError&&<p className="anime-unavailable">Check for available downloads.</p>}{!checking&&sourceChecked&&candidates.length===0&&!candidateError&&<p className="anime-unavailable">No free download available right now.</p>}{candidates.map((candidate,i)=><div className="anime-source" key={i}><b>{candidate.title}</b><p>{candidate.availability_status==='free_verified'?'Free download available.':candidate.rights_note||"This download hasn't been approved yet."}</p>{candidate.availability_status==='free_verified'&&candidate.files?.filter(file=>file.download_url).map(file=><div className="source-file" key={file.name}><a className="download-file" href={file.download_url!.startsWith("/") ? `${API_BASE}${file.download_url}` : file.download_url!} target="_blank" rel="noopener noreferrer"><Download size={15}/>Download file · {file.quality||file.name}</a><p className="source-instruction">On mobile, if the video opens in the player, long-press the Download file link and choose Download link.</p></div>)}<a className="source-page-link" href={candidate.source_page} target="_blank" rel="noreferrer">Check source</a></div>)}<button className="save-wide" onClick={()=>setSaved(old=>old.includes(selected.id)?old.filter(id=>id!==selected.id):[selected.id,...old])}><Bookmark size={16}/>{isSaved?'Saved anime':'Save anime'}</button>{selected.source_url&&<a className="source-link" href={selected.source_url} target="_blank" rel="noreferrer">AniList page ↗</a>}</div></section></div>}
   </div>;
 }

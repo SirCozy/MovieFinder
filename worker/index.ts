@@ -189,6 +189,13 @@ export function safeVideoFiles(files: unknown[]): Array<{name:string;format:stri
   }
   return found;
 }
+export function archiveDownloadUrl(identifier: string, filename: string): string | null {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(identifier)) return null;
+  if (!filename || filename.length > 500 || filename.startsWith("/") || filename.includes("\\") || /[\u0000-\u001f\u007f]/.test(filename) || !/\.(mp4|m4v|ogv|ogg|webm|mkv|mov)$/i.test(filename)) return null;
+  const segments = filename.split("/");
+  if (segments.some(segment => !segment || segment === "." || segment === ".." || segment.length > 180)) return null;
+  return "https://archive.org/download/" + encodeURIComponent(identifier) + "/" + segments.map(encodeURIComponent).join("/");
+}
 export function evaluateRights(evidence: Record<string, unknown>) {
   if (evidence.rejected === true) {
     return { availability_status: "no_verified_free_source", license_review_status: "rejected", missing_evidence: [] as string[] };
@@ -501,6 +508,7 @@ async function searchTMDBCatalog(query: string, type: "movie" | "tv", env: Env, 
   endpoint.searchParams.set("page", String(page));
   const response = await fetch(endpoint, {
     headers: { Accept: "application/json", Authorization: `Bearer ${env.TMDB_API_KEY}` },
+    signal: AbortSignal.timeout(5000),
   });
   if (!response.ok) return error("TMDB search is temporarily unavailable. Please try again.", 502);
   const payload = await response.json() as Record<string, any>;
@@ -542,7 +550,7 @@ async function getCatalogTitle(url: URL, env: Env): Promise<Response> {
   const endpoint = new URL(`https://api.themoviedb.org/3/${type}/${id}`);
   endpoint.searchParams.set("language", "en-US");
   endpoint.searchParams.set("append_to_response", "credits");
-  const response = await fetch(endpoint, { headers: { Accept: "application/json", Authorization: `Bearer ${env.TMDB_API_KEY}` } });
+  const response = await fetch(endpoint, { headers: { Accept: "application/json", Authorization: `Bearer ${env.TMDB_API_KEY}` }, signal: AbortSignal.timeout(5000) });
   if (response.status === 404) return error("This title could not be found.", 404);
   if (!response.ok) return error("Movie metadata provider returned an error.", 502);
   const item = await response.json() as Record<string, any>;
@@ -877,7 +885,7 @@ async function searchMovies(url: URL, env: Env) {
   endpoint.searchParams.set("query", query);
   endpoint.searchParams.set("page", String(page));
   endpoint.searchParams.set("include_adult", "false");
-  const response = await fetch(endpoint, { headers: { Authorization: `Bearer ${env.TMDB_API_KEY}` } });
+  const response = await fetch(endpoint, { headers: { Authorization: `Bearer ${env.TMDB_API_KEY}` }, signal: AbortSignal.timeout(5000) });
   if (!response.ok) return error("Movie metadata provider returned an error.", 502);
   const payload = await response.json() as Record<string, any>;
   return json({
@@ -906,7 +914,7 @@ function candidateVideoFiles(files: unknown[]): Array<{name:string;format:string
     return rank(b.quality)-rank(a.quality) || (b.size_bytes || 0)-(a.size_bytes || 0);
   });
 }
-async function searchInternetArchiveCandidates(query: string, year: string, env: Env) {
+async function searchInternetArchiveCandidates(query: string, year: string, env: Env, mediaType: string | null = null, externalId: string | null = null) {
   const search = new URL("https://archive.org/advancedsearch.php");
   const safeQuery = query.replace(/["\\\\]/g, " ").replace(/[():]/g, " ").trim();
   const titleTerms = safeQuery.split(/\s+/).filter(Boolean).slice(0, 8).join(" AND ");
@@ -916,7 +924,8 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
   search.searchParams.set("page", "1");
   search.searchParams.set("output", "json");
 
-  const response = await fetch(search, { signal: AbortSignal.timeout(7000) });
+  const archiveDeadline = Date.now() + 8000;
+  const response = await fetch(search, { signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error("Internet Archive returned an error.");
   const payload = await response.json() as any;
   const docs = Array.isArray(payload?.response?.docs) ? payload.response.docs : [];
@@ -944,31 +953,24 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
       - (yearMismatch ? 120 : 0)
       - (trailerCollection ? 80 : 0);
     return [{ doc, identifier, title, candidateYear, yearMismatch, collections, score, trailerCollection }];
-  }).sort((a: any, b: any) => b.score - a.score).slice(0, 10);
+  }).sort((a: any, b: any) => b.score - a.score).slice(0, 6);
 
-  // Fetch metadata only for the top candidates, with bounded parallelism.
-  const metadataResults: Array<{ candidate: any; metadata: any | null; metadata_error: string | null }> = new Array(ranked.length);
-  let nextIndex = 0;
-  const worker = async () => {
-    while (true) {
-      const index = nextIndex++;
-      if (index >= ranked.length) return;
-      const candidate = ranked[index];
-      try {
-        const metaResponse = await fetch(`https://archive.org/metadata/${encodeURIComponent(candidate.identifier)}`, {
-          signal: AbortSignal.timeout(6000),
-        });
-        if (!metaResponse.ok) {
-          metadataResults[index] = { candidate, metadata: null, metadata_error: `metadata_http_${metaResponse.status}` };
-          continue;
-        }
-        metadataResults[index] = { candidate, metadata: await metaResponse.json(), metadata_error: null };
-      } catch {
-        metadataResults[index] = { candidate, metadata: null, metadata_error: "metadata_timeout_or_network_error" };
+  // Fetch the small candidate set concurrently. Each request has its own timeout,
+  // and the shared deadline caps the complete Archive search + metadata phase.
+  const metadataTimeoutMs = Math.max(1, Math.min(5000, archiveDeadline - Date.now()));
+  const metadataResults = await Promise.all(ranked.map(async (candidate: any) => {
+    try {
+      const metaResponse = await fetch(`https://archive.org/metadata/${encodeURIComponent(candidate.identifier)}`, {
+        signal: AbortSignal.timeout(metadataTimeoutMs),
+      });
+      if (!metaResponse.ok) {
+        return { candidate, metadata: null, metadata_error: `metadata_http_${metaResponse.status}` };
       }
+      return { candidate, metadata: await metaResponse.json(), metadata_error: null };
+    } catch {
+      return { candidate, metadata: null, metadata_error: "metadata_timeout_or_network_error" };
     }
-  };
-  await Promise.all(Array.from({ length: Math.min(4, ranked.length) }, () => worker()));
+  }));
 
   const withFiles = metadataResults.map(({ candidate, metadata, metadata_error }) => {
     const files = candidateVideoFiles(metadata?.files || []);
@@ -991,38 +993,42 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
       : !files.length ? "no_supported_video_file"
       : !licenseValue ? "missing_license_metadata"
       : null;
-    return { candidate, files, runtimeSeconds, license, reason };
+    return { candidate, files, runtimeSeconds, license, reason, metadata_error };
   });
 
-  // Batch all rights-review reads into one D1 query.
+  // A missing/unmigrated preview D1 table must not hide catalogue candidates.
+  // Fail closed for downloads, but preserve search results and report the lookup problem.
   const identifiers = withFiles.map(item => item.candidate.identifier);
-  const reviewMap = new Map<string, string>();
+  const approvedFileMap = new Map<string, Map<string, number>>();
+  let approvalLookupError: string | null = null;
   if (identifiers.length) {
-    const placeholders = identifiers.map(() => "?").join(",");
-    const reviewResult = await env.DB.prepare(
-      `SELECT identifier, evidence_json FROM rights_reviews
-       WHERE source=? AND identifier IN (${placeholders})
-       AND review_status='approved' AND availability_status='free_verified'`
-    ).bind("internet_archive", ...identifiers).all<{ identifier: string; evidence_json: string }>();
-    for (const row of reviewResult.results || []) reviewMap.set(row.identifier, row.evidence_json);
+    try {
+      const placeholders = identifiers.map(() => "?").join(",");
+      const approvedFiles = await env.DB.prepare(
+        `SELECT r.identifier, f.filename, f.id AS file_id FROM rights_reviews r
+         JOIN approved_media_files f ON f.review_id=r.id
+         WHERE r.source='internet_archive' AND r.identifier IN (${placeholders})
+           AND r.review_status='approved' AND r.availability_status='free_verified'
+           AND (? IS NULL OR r.media_type=?)
+           AND (? IS NULL OR r.external_id=? OR (r.external_id IS NULL AND r.provider IS NULL))
+           AND (? IS NULL OR r.provider=? OR (r.external_id IS NULL AND r.provider IS NULL))`
+      ).bind(...identifiers, mediaType, mediaType, externalId, externalId,
+        externalId ? (mediaType === 'anime' ? 'anilist' : 'tmdb') : null,
+        externalId ? (mediaType === 'anime' ? 'anilist' : 'tmdb') : null).all<{identifier:string;filename:string;file_id:number}>();
+      for (const row of approvedFiles.results || []) {
+        if (!approvedFileMap.has(row.identifier)) approvedFileMap.set(row.identifier, new Map());
+        approvedFileMap.get(row.identifier)!.set(row.filename, Number(row.file_id));
+      }
+    } catch {
+      approvalLookupError = "approved_file_lookup_unavailable";
+    }
   }
 
-  return withFiles.map(({ candidate, files, runtimeSeconds, license, reason }) => {
-    let approvedNames: string[] = [];
-    const evidenceJson = reviewMap.get(candidate.identifier);
-    if (evidenceJson) {
-      try {
-        const evidence = JSON.parse(evidenceJson);
-        if (evaluateRights(evidence).availability_status === "free_verified" && Array.isArray(evidence.approved_file_names)) {
-          approvedNames = evidence.approved_file_names.filter((name: unknown): name is string => typeof name === "string");
-        }
-      } catch { /* Invalid review evidence never grants download access. */ }
-    }
+  const results = withFiles.map(({ candidate, files, runtimeSeconds, license, reason, metadata_error }) => {
+    const fileIds = approvedFileMap.get(candidate.identifier) || new Map<string, number>();
     const reviewedFiles = files.map(file => ({
       ...file,
-      download_url: approvedNames.includes(file.name)
-        ? `https://archive.org/download/${encodeURIComponent(candidate.identifier)}/${file.name.split("/").map(encodeURIComponent).join("/")}`
-        : null,
+      download_url: fileIds.has(file.name) ? `/api/v1/download/${fileIds.get(file.name)}` : null,
     }));
     const verified = reviewedFiles.some(file => Boolean(file.download_url));
     return {
@@ -1034,7 +1040,8 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
       runtime_seconds: runtimeSeconds,
       file_count: reviewedFiles.length,
       score: candidate.score,
-      rejection_reason: verified ? null : reason || (evidenceJson ? "rights_evidence_did_not_approve_exact_file" : "rights_review_required"),
+      rejection_reason: verified ? null : approvalLookupError || reason || (fileIds.size ? "approved_file_not_in_current_archive_listing" : "rights_review_required"),
+      metadata_error: metadata_error || null,
       approved: verified,
       license_metadata: license,
       license_review_status: verified ? "approved" : "candidate_requires_human_review",
@@ -1046,6 +1053,11 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
       source_page: `https://archive.org/details/${encodeURIComponent(candidate.identifier)}`,
     };
   });
+  return {
+    results,
+    metadata_failures: withFiles.filter(item => Boolean(item.metadata_error)).length,
+    approval_lookup_error: approvalLookupError,
+  };
 }
 async function searchLibraryOfCongressCandidates(query: string, year: string) {
   const search = new URL("https://www.loc.gov/film-and-videos/");
@@ -1218,32 +1230,47 @@ async function createSubtitleDownload(request: Request, env: Env): Promise<Respo
 async function searchDownloadCandidates(url: URL, env: Env) {
   const query = (url.searchParams.get("query") || "").trim();
   const year = (url.searchParams.get("year") || "").trim();
-  if (query.length < 2 || query.length > 120 || (year && !/^(18|19|20|21)\d{2}$/.test(year))) return error("Enter a valid movie title and optional four-digit release year.", 422);
+  const requestedType = (url.searchParams.get("type") || "").trim();
+  const mediaType = ["movie", "tv", "anime"].includes(requestedType) ? requestedType : null;
+  const externalId = (url.searchParams.get("external_id") || "").trim() || null;
+  if (requestedType && !mediaType) return error("Invalid media type.", 422);
+  if (mediaType === "anime" && (!externalId || !/^[1-9][0-9]{0,9}$/.test(externalId))) return error("Anime source checks require the AniList ID.", 422);
+  if (query.length < 2 || query.length > 120 || (year && !/^(18|19|20|21)\d{2}$/.test(year))) return error("Enter a valid title and optional four-digit release year.", 422);
   const [archive, loc, commons] = await Promise.allSettled([
-    searchInternetArchiveCandidates(query, year, env),
+    searchInternetArchiveCandidates(query, year, env, mediaType, externalId),
     searchLibraryOfCongressCandidates(query, year),
     searchWikimediaCommonsCandidates(query, year, env),
   ]);
+  const archiveResults = archive.status === "fulfilled" ? archive.value.results : [];
   const results = [
-    ...(archive.status === "fulfilled" ? archive.value : []),
+    ...archiveResults,
     ...(loc.status === "fulfilled" ? loc.value : []),
     ...(commons.status === "fulfilled" ? commons.value : []),
   ];
+  const metadataFailures = archive.status === "fulfilled" ? archive.value.metadata_failures : 0;
+  const approvalLookupError = archive.status === "fulfilled" ? archive.value.approval_lookup_error : null;
+  const archivePartial = metadataFailures > 0 || Boolean(approvalLookupError);
   const providers = [
     ...(archive.status === "fulfilled" ? ["internet_archive"] : []),
     ...(loc.status === "fulfilled" ? ["library_of_congress"] : []),
     ...(commons.status === "fulfilled" ? ["wikimedia_commons"] : []),
   ];
-  if (!providers.length) return error("Download discovery providers are temporarily unavailable. Please try again.", 502);
+  if (!providers.length) return error("All free-source discovery providers are temporarily unavailable. Please try again.", 502);
   const providerError = (result: PromiseSettledResult<unknown>) => result.status === "rejected"
     ? String(result.reason instanceof Error ? result.reason.message : "Provider request failed.").slice(0, 160)
     : null;
+  const archiveError = archive.status === "rejected"
+    ? providerError(archive)
+    : [
+        metadataFailures ? `Archive metadata timed out or failed for ${metadataFailures} candidate(s).` : null,
+        approvalLookupError ? "The approved-file database could not be checked. Downloads remain disabled until it is available." : null,
+      ].filter(Boolean).join(" ") || null;
   return json({ providers, provider_status: {
-    internet_archive: archive.status === "fulfilled" ? "available" : "unavailable",
+    internet_archive: archive.status === "rejected" ? "unavailable" : archivePartial ? "partial" : "available",
     library_of_congress: loc.status === "fulfilled" ? "available" : "unavailable",
     wikimedia_commons: commons.status === "fulfilled" ? "available" : "unavailable",
   }, provider_errors: {
-    internet_archive: providerError(archive),
+    internet_archive: archiveError,
     library_of_congress: providerError(loc),
     wikimedia_commons: providerError(commons),
   }, results, note: "Search matches are candidates, not permission to download. Direct download links appear only after a rights review confirms the exact file and license." });
@@ -1339,29 +1366,73 @@ async function adminAnalytics(env: Env) {
 }
 async function rightsReviews(request: Request, env: Env) {
   if (request.method === "GET") {
-    const rows = await env.DB.prepare("SELECT source, identifier, review_status, availability_status, evidence_json, created_at FROM rights_reviews ORDER BY created_at DESC LIMIT 200").all();
+    const rows = await env.DB.prepare("SELECT r.id, r.source, r.identifier, r.media_type, r.provider, r.external_id, r.episode_label, r.review_status, r.availability_status, r.evidence_json, r.created_at, (SELECT COALESCE(SUM(f.download_count),0) FROM approved_media_files f WHERE f.review_id=r.id) AS download_count FROM rights_reviews r ORDER BY r.created_at DESC LIMIT 200").all();
     return json(rows.results || []);
   }
   let payload: any;
   try { payload = await request.json(); } catch { return error("Invalid JSON body.", 400); }
   const source = String(payload?.source || "").trim();
   const identifier = String(payload?.identifier || "").trim();
+  const mediaType = ["movie", "tv", "anime"].includes(payload?.media_type) ? payload.media_type : "movie";
+  const provider = payload?.provider == null || payload.provider === "" ? null : String(payload.provider).trim().toLowerCase();
+  const externalId = payload?.external_id == null || payload.external_id === "" ? null : String(payload.external_id).trim();
+  const episodeLabel = payload?.episode_label == null || payload.episode_label === "" ? null : String(payload.episode_label).trim().slice(0, 80);
   const evidence = payload?.evidence;
-  if (!source || source.length > 80 || !identifier || identifier.length > 200 || !evidence || typeof evidence !== "object" || Array.isArray(evidence)) {
-    return error("Invalid rights-review payload.", 422);
+  if (source !== "internet_archive" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(identifier) ||
+      !evidence || typeof evidence !== "object" || Array.isArray(evidence)) {
+    return error("Enter a valid Internet Archive identifier and rights-review payload.", 422);
   }
+  if (mediaType === "anime" && (provider !== "anilist" || !externalId || !/^[1-9][0-9]{0,9}$/.test(externalId))) {
+    return error("Anime approvals require an AniList provider and valid AniList ID.", 422);
+  }
+  if ((mediaType === "movie" || mediaType === "tv") && (provider !== "tmdb" || !externalId || !/^[1-9][0-9]{0,11}$/.test(externalId))) {
+    return error("Movie and TV approvals require a valid TMDB provider and ID.", 422);
+  }
+  const title = String(evidence.title || evidence.work_title || "").trim();
+  if (!title || title.length > 180) return error("A title is required for every rights review.", 422);
+  const filenames = Array.isArray(evidence.approved_file_names)
+    ? Array.from(new Set(evidence.approved_file_names.filter((name: unknown): name is string => typeof name === "string").map((name: string) => name.trim()).filter(Boolean)))
+    : [];
+  if (filenames.some(name => !archiveDownloadUrl(identifier, name))) return error("One or more approved filenames contain an invalid Archive path.", 422);
   const result = evaluateRights(evidence);
-  await env.DB.prepare(`INSERT INTO rights_reviews (source, identifier, review_status, availability_status, evidence_json)
-    VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(source, identifier) DO UPDATE SET
-      review_status=excluded.review_status,
-      availability_status=excluded.availability_status,
-      evidence_json=excluded.evidence_json,
-      created_at=CURRENT_TIMESTAMP`)
-    .bind(source, identifier, result.license_review_status, result.availability_status, JSON.stringify(evidence)).run();
-  return json({ source, identifier, ...result });
+  if (result.availability_status === "free_verified" && !filenames.length) {
+    result.availability_status = "no_verified_free_source";
+    result.license_review_status = "candidate_requires_human_review";
+    result.missing_evidence.push("approved_file_names");
+  }
+  const archiveFiles = new Map<string, {format:string;size_bytes:number|null;checksum:string|null}>();
+  if (result.availability_status === 'free_verified') {
+    try {
+      const metadataResponse = await fetch('https://archive.org/metadata/' + encodeURIComponent(identifier), { signal: AbortSignal.timeout(7000) });
+      if (!metadataResponse.ok) return error('Internet Archive could not confirm the approved files. Please retry the review.', 502);
+      const metadataPayload = await metadataResponse.json() as any;
+      const safeFiles = safeVideoFiles(metadataPayload?.files || []);
+      for (const filename of filenames) {
+        const found = safeFiles.find(file => file.name === filename);
+        if (!found) return error('An approved filename was not found as a supported public video file in this Archive item.', 422);
+        const raw = (Array.isArray(metadataPayload?.files) ? metadataPayload.files : []).find((file:any) => file && file.name === filename) || {};
+        archiveFiles.set(filename, { format:found.format, size_bytes:found.size_bytes, checksum:typeof raw.md5 === 'string' ? raw.md5 : typeof raw.sha1 === 'string' ? raw.sha1 : null });
+      }
+    } catch { return error('Internet Archive file metadata could not be checked. No download approval was saved.', 502); }
+  }
+  await env.DB.prepare("INSERT INTO rights_reviews (source, identifier, review_status, availability_status, evidence_json, media_type, provider, external_id, episode_label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source, identifier) DO UPDATE SET review_status=excluded.review_status, availability_status=excluded.availability_status, evidence_json=excluded.evidence_json, media_type=excluded.media_type, provider=excluded.provider, external_id=excluded.external_id, episode_label=excluded.episode_label, created_at=CURRENT_TIMESTAMP")
+    .bind(source, identifier, result.license_review_status, result.availability_status, JSON.stringify(evidence), mediaType, provider, externalId, episodeLabel).run();
+  const review = await env.DB.prepare("SELECT id FROM rights_reviews WHERE source=? AND identifier=?").bind(source, identifier).first<{id:number}>();
+  if (!review?.id) return error("The rights review could not be saved.", 500);
+  const statements = [env.DB.prepare("DELETE FROM approved_media_files WHERE review_id=?").bind(review.id)];
+  if (result.availability_status === "free_verified") {
+    for (const filename of filenames) {
+      const metadata = Array.isArray(evidence.approved_files) ? evidence.approved_files.find((file: any) => file && file.filename === filename) : null;
+      const archiveFile = archiveFiles.get(filename);
+      statements.push(env.DB.prepare("INSERT INTO approved_media_files (review_id, filename, format, size_bytes, checksum, episode_label) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(review.id, filename, archiveFile?.format || null, archiveFile?.size_bytes || null, archiveFile?.checksum || null,
+          typeof metadata?.episode_label === "string" ? metadata.episode_label.slice(0, 80) : episodeLabel));
+    }
+  }
+  await env.DB.batch(statements);
+  return json({ source, identifier, review_id: review.id, media_type: mediaType, provider, external_id: externalId,
+    approved_file_count: result.availability_status === "free_verified" ? filenames.length : 0, ...result });
 }
-
 function safeHttpsUrl(value: unknown): string | null {
   try {
     const parsed = new URL(String(value || ""));
@@ -1439,7 +1510,7 @@ async function fetchDiscoverTMDB(path:string, env:Env, type:'movie'|'tv'):Promis
     endpoint.searchParams.set(type==='movie'?'primary_release_date.gte':'first_air_date.gte',past); endpoint.searchParams.set(type==='movie'?'primary_release_date.lte':'first_air_date.lte',today);
     endpoint.searchParams.set('sort_by','popularity.desc'); endpoint.searchParams.set('include_adult','false');
   }
-  const response = await fetch(endpoint,{headers:{Accept:'application/json',Authorization:'Bearer '+env.TMDB_API_KEY}});
+  const response = await fetch(endpoint,{headers:{Accept:'application/json',Authorization:'Bearer '+env.TMDB_API_KEY},signal:AbortSignal.timeout(5000)});
   if (!response.ok) throw new Error('TMDB discovery request failed');
   const payload = await response.json() as any;
   return (Array.isArray(payload.results)?payload.results:[]).map((item:any)=>{
@@ -1452,7 +1523,7 @@ async function fetchDiscoverTMDB(path:string, env:Env, type:'movie'|'tv'):Promis
 async function fetchDiscoverPopular(env:Env):Promise<DiscoverTitle[]> {
   if(!env.TMDB_API_KEY)return [];
   const endpoint=new URL('https://api.themoviedb.org/3/trending/all/week'); endpoint.searchParams.set('language','en-US');
-  const response=await fetch(endpoint,{headers:{Accept:'application/json',Authorization:'Bearer '+env.TMDB_API_KEY}});
+  const response=await fetch(endpoint,{headers:{Accept:'application/json',Authorization:'Bearer '+env.TMDB_API_KEY},signal:AbortSignal.timeout(5000)});
   if(!response.ok)throw new Error('TMDB popular feed unavailable');
   const payload=await response.json() as any;
   return (Array.isArray(payload.results)?payload.results:[]).map((item:any)=>{
@@ -1472,30 +1543,82 @@ async function discoverHome(env:Env):Promise<Response> {
     fetchDiscoverTMDB('discover/tv',env,'tv'),
     fetchDiscoverPopular(env),
     searchAniListAnime(animeUrl).then(async response=>{if(!response.ok)throw new Error('AniList unavailable');const data=await response.json() as any;return Array.isArray(data.results)?data.results:[];}),
-    env.DB.prepare("SELECT source, identifier, evidence_json, created_at FROM rights_reviews WHERE review_status='approved' AND availability_status='free_verified' ORDER BY created_at DESC LIMIT 40").all<{source:string;identifier:string;evidence_json:string;created_at:string}>(),
+    env.DB.prepare("SELECT r.id AS review_id, r.source, r.identifier, r.media_type, r.provider, r.external_id, r.episode_label, r.evidence_json, r.created_at, f.id AS file_id, f.filename, f.format, f.size_bytes, f.episode_label AS file_episode_label FROM rights_reviews r JOIN approved_media_files f ON f.review_id=r.id WHERE r.source='internet_archive' AND r.review_status='approved' AND r.availability_status='free_verified' ORDER BY r.created_at DESC LIMIT 120").all<any>(),
   ]);
-  const verified:Array<DiscoverTitle & {added_at:string}> = [];
+  const verifiedMovies: Array<DiscoverTitle & {added_at:string}> = [];
+  const verifiedAnime: Array<DiscoverTitle & {added_at:string;files:any[];anilist_id:number}> = [];
+  const grouped = new Map<number, any>();
   if(approved.status==='fulfilled') for(const row of approved.value.results||[]){
     try {
       const evidence=JSON.parse(row.evidence_json);
-      const files=Array.isArray(evidence.approved_file_names)?evidence.approved_file_names.filter((name:unknown)=>typeof name==='string'):[];
+      if(evaluateRights(evidence).availability_status!=='free_verified')continue;
+      if(!archiveDownloadUrl(row.identifier,row.filename))continue;
       const title=String(evidence.title||evidence.work_title||'').trim();
-      if(!title||!files.length||evaluateRights(evidence).availability_status!=='free_verified')continue;
-      const source=row.source==='internet_archive'?'https://archive.org/details/':row.source==='wikimedia_commons'?'https://commons.wikimedia.org/wiki/':'https://www.loc.gov/item/';
-      verified.push({id:'verified-'+row.source+'-'+row.identifier,title,overview:'This title has an approved file-specific rights review in MovieFinder.',release_date:evidence.release_date||(evidence.year?String(evidence.year).slice(0,4)+'-01-01':null),genre:'Verified free source',poster_url:typeof evidence.poster_url==='string'?evidence.poster_url:null,source_url:source+encodeURIComponent(row.identifier),media_type:'movie',added_at:row.created_at});
+      if(!title)continue;
+      const reviewId=Number(row.review_id);
+      if(!grouped.has(reviewId)) grouped.set(reviewId,{row,evidence,files:[]});
+      grouped.get(reviewId).files.push({id:Number(row.file_id),name:row.filename,format:row.format,size_bytes:row.size_bytes==null?null:Number(row.size_bytes),episode_label:row.file_episode_label||row.episode_label||null,download_url:'/api/v1/download/'+row.file_id});
     } catch { /* Invalid review evidence never grants homepage availability. */ }
+  }
+  for(const {row,evidence,files} of grouped.values()){
+    const title=String(evidence.title||evidence.work_title||'').trim();
+    const source=row.source==='internet_archive'?'https://archive.org/details/':row.source==='wikimedia_commons'?'https://commons.wikimedia.org/wiki/':'https://www.loc.gov/item/';
+    const common={id:'verified-'+row.source+'-'+row.identifier,title,overview:String(evidence.overview||'This title has an approved file-specific rights review in MovieFinder.'),release_date:evidence.release_date||(evidence.year?String(evidence.year).slice(0,4)+'-01-01':null),genre:evidence.genre||'Verified free source',poster_url:typeof evidence.poster_url==='string'?evidence.poster_url:null,source_url:source+encodeURIComponent(row.identifier),media_type:row.media_type||'movie',added_at:row.created_at};
+    if(row.media_type==='anime'&&row.provider==='anilist'&&/^[1-9][0-9]{0,9}$/.test(String(row.external_id||''))){
+      verifiedAnime.push({...common,id:'anilist-'+row.external_id,media_type:'anime',added_at:row.created_at,files,anilist_id:Number(row.external_id)});
+    } else if(row.media_type!=='anime') verifiedMovies.push(common as DiscoverTitle & {added_at:string});
   }
   const items=(result:PromiseSettledResult<any>):any[]=>result.status==='fulfilled'?(Array.isArray(result.value)?result.value:result.value.results||[]):[];
   const trending=items(movies);
   const recent=[...items(releases),...items(tvReleases)].sort((a,b)=>String(b.release_date||'').localeCompare(String(a.release_date||''))).slice(0,12);
-  const recentlyAdded = verified.filter(item => Number.isFinite(Date.parse(item.added_at)) && Date.parse(item.added_at) >= Date.now() - 30 * 86400000).slice(0,12);
-  return json({shelves:{trending_movies:trending.slice(0,16),popular_tv:items(tv).slice(0,16),trending_anime:items(anime).slice(0,16),recently_released:recent,free_to_watch:verified.slice(0,12),recently_added:recentlyAdded,popular:items(popular).slice(0,12)},availability:{movies:movies.status==='fulfilled',tv:tv.status==='fulfilled',anime:anime.status==='fulfilled',recent:releases.status==='fulfilled'&&tvReleases.status==='fulfilled',verified_free:approved.status==='fulfilled'&&verified.length>0,recently_added:approved.status==='fulfilled'}} ,200,{'Cache-Control':'public, max-age=900, s-maxage=1800'});
+  const recentlyAdded=verifiedMovies.filter(item=>Number.isFinite(Date.parse(item.added_at))&&Date.parse(item.added_at)>=Date.now()-30*86400000).slice(0,12);
+  return json({shelves:{trending_movies:trending.slice(0,16),popular_tv:items(tv).slice(0,16),trending_anime:items(anime).slice(0,16),recently_released:recent,free_to_watch:verifiedMovies.slice(0,12),recently_added:recentlyAdded,popular:items(popular).slice(0,12),verified_anime:verifiedAnime.slice(0,30)},availability:{movies:movies.status==='fulfilled',tv:tv.status==='fulfilled',anime:anime.status==='fulfilled',recent:releases.status==='fulfilled'&&tvReleases.status==='fulfilled',verified_free:approved.status==='fulfilled'&&verifiedMovies.length>0,verified_anime:approved.status==='fulfilled'&&verifiedAnime.length>0,recently_added:approved.status==='fulfilled'}},200,{'Cache-Control':'public, max-age=900, s-maxage=1800'});
 }
-
+async function verifiedAnimeFiles(url: URL, env: Env): Promise<Response> {
+  const externalId = (url.searchParams.get('external_id') || '').trim();
+  if (externalId && !/^[1-9][0-9]{0,9}$/.test(externalId)) return error('Enter a valid AniList ID.', 422);
+  const rows = await env.DB.prepare("SELECT r.id AS review_id, r.identifier, r.external_id, r.episode_label, r.evidence_json, r.created_at, f.id AS file_id, f.filename, f.format, f.size_bytes, f.episode_label AS file_episode_label FROM rights_reviews r JOIN approved_media_files f ON f.review_id=r.id WHERE r.source='internet_archive' AND r.media_type='anime' AND r.provider='anilist' AND r.review_status='approved' AND r.availability_status='free_verified' AND (?='' OR r.external_id=?) ORDER BY r.created_at DESC, f.id ASC LIMIT 200")
+    .bind(externalId, externalId).all<any>();
+  const grouped = new Map<string, any>();
+  for (const row of rows.results || []) {
+    let evidence: any = {};
+    try { evidence = JSON.parse(row.evidence_json); } catch { continue; }
+    if (evaluateRights(evidence).availability_status !== 'free_verified') continue;
+    if (!archiveDownloadUrl(row.identifier, row.filename)) continue;
+    const key = String(row.review_id);
+    if (!grouped.has(key)) grouped.set(key, {
+      id: 'anilist-' + row.external_id, anilist_id: Number(row.external_id),
+      title: String(evidence.title || evidence.work_title || 'Untitled anime'),
+      overview: String(evidence.overview || ''),
+      release_date: evidence.release_date || (evidence.year ? String(evidence.year).slice(0,4) + '-01-01' : null),
+      genre: evidence.genre || 'Anime', poster_url: evidence.poster_url || null,
+      source_url: 'https://anilist.co/anime/' + row.external_id, media_type: 'anime', files: [],
+    });
+    grouped.get(key).files.push({
+      id: Number(row.file_id), filename: row.filename, name: row.filename, format: row.format,
+      size_bytes: row.size_bytes == null ? null : Number(row.size_bytes),
+      episode_label: row.file_episode_label || row.episode_label || null,
+      download_url: '/api/v1/download/' + row.file_id,
+    });
+  }
+  return json({ results: Array.from(grouped.values()) });
+}
+async function downloadApprovedFile(fileId: number, env: Env): Promise<Response> {
+  const row = await env.DB.prepare("SELECT f.id, f.filename, r.identifier FROM approved_media_files f JOIN rights_reviews r ON r.id=f.review_id WHERE f.id=? AND r.source='internet_archive' AND r.review_status='approved' AND r.availability_status='free_verified'")
+    .bind(fileId).first<{id:number;filename:string;identifier:string}>();
+  if (!row) return error('This file has not been approved for direct download.', 404);
+  const destination = archiveDownloadUrl(row.identifier, row.filename);
+  if (!destination) return error('The approved file path is invalid. Contact the MovieFinder team.', 409);
+  const updated = await env.DB.prepare("UPDATE approved_media_files SET download_count=download_count+1 WHERE id=? AND EXISTS (SELECT 1 FROM rights_reviews r WHERE r.id=approved_media_files.review_id AND r.source='internet_archive' AND r.review_status='approved' AND r.availability_status='free_verified')")
+    .bind(fileId).run();
+  if (Number(updated.meta?.changes || 0) !== 1) return error('This file is no longer approved for direct download.', 404);
+  return new Response(null, { status: 302, headers: { Location: destination, ...SECURITY_HEADERS, 'Cache-Control': 'no-store' } });
+}
 async function handleWorkerRequest(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/health" && request.method === "GET") return json({ status: "ok", service: "moviefinder-api" });
-    const rateBucket = url.pathname === "/api/v1/discover" || url.pathname === "/api/v1/catalog/search" || url.pathname === "/api/v1/catalog/title" || url.pathname === "/api/v1/anime/search" || url.pathname === "/api/v1/anime/featured" || url.pathname === "/api/v1/movies/search" ? "catalog"
+    const downloadMatch = url.pathname.match(/^\/api\/v1\/download\/([1-9][0-9]{0,14})$/);
+    const rateBucket = downloadMatch ? "downloads" : url.pathname === "/api/v1/discover" || url.pathname === "/api/v1/catalog/search" || url.pathname === "/api/v1/catalog/title" || url.pathname === "/api/v1/anime/search" || url.pathname === "/api/v1/anime/featured" || url.pathname === "/api/v1/anime/verified" || url.pathname === "/api/v1/movies/search" ? "catalog"
       : url.pathname === "/api/v1/download-candidates" ? "downloads"
       : url.pathname === "/api/v1/subtitles/search" ? "downloads"
       : url.pathname === "/api/v1/subtitles/download" ? "downloads"
@@ -1510,8 +1633,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (limited) return limited;
     }
     if (url.pathname === "/api/v1/artwork" && request.method === "GET") return proxyArtwork(request);
+    if (downloadMatch && request.method === "GET") return downloadApprovedFile(Number(downloadMatch[1]), env);
     if (url.pathname === "/api/v1/discover" && request.method === "GET") { const cacheRequest = new Request(`${url.origin}${url.pathname}`, { method: "GET" }); return cacheWorkerResponse(cacheRequest, 1800, () => discoverHome(env)).catch(() => error("Discovery shelves are temporarily unavailable. Please try again.", 502)); }
     if (url.pathname === "/api/v1/catalog/search" && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchOpenCatalog(url, env)).catch(() => error("Search provider is temporarily unavailable. Please try again.", 502));
+    if (url.pathname === "/api/v1/anime/verified" && request.method === "GET") return verifiedAnimeFiles(url, env);
     if ((url.pathname === "/api/v1/anime/search" || url.pathname === "/api/v1/anime/featured") && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchAniListAnime(url)).catch(() => error("Anime search is temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/catalog/title" && request.method === "GET") return cacheWorkerResponse(request, 300, () => getCatalogTitle(url, env)).catch(() => error("Title details are temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/movies/search" && request.method === "GET") return searchMovies(url, env);
