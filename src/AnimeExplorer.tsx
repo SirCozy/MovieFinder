@@ -34,7 +34,7 @@ export default function AnimeExplorer({onBack}:{onBack:()=>void}) {
   const [sourceChecked,setSourceChecked]=useState(false);
   const [verifiedAnime,setVerifiedAnime]=useState<Anime[]>([]);
   const [verifiedFiles,setVerifiedFiles]=useState<VerifiedFile[]>([]);
-  const [verifiedLoading,setVerifiedLoading]=useState(true);
+  const [verifiedLoading,setVerifiedLoading]=useState(true);\n  const [verifiedError,setVerifiedError]=useState('');
   const [saved,setSaved]=useState<string[]>(()=>{try{return JSON.parse(localStorage.getItem('moviefinder-anime-watchlist')||'[]')}catch{return []}});
   useEffect(()=>{try{localStorage.setItem('moviefinder-anime-watchlist',JSON.stringify(saved))}catch{}},[saved]);
   useEffect(()=>{
@@ -61,7 +61,7 @@ export default function AnimeExplorer({onBack}:{onBack:()=>void}) {
     fetch(`${API_BASE}/api/v1/anime/verified`,{signal:controller.signal})
       .then(async response=>{const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail||'Could not load verified anime.');return data;})
       .then(data=>setVerifiedAnime(Array.isArray(data.results)?Array.from(new Map(data.results.map((item:Anime)=>[item.id,item])).values()):[]))
-      .catch(()=>{if(!controller.signal.aborted)setVerifiedAnime([]);})
+      .catch(()=>{if(!controller.signal.aborted){setVerifiedAnime([]);setVerifiedError('Verified anime is temporarily unavailable. Try again later.');}})
       .finally(()=>{if(!controller.signal.aborted)setVerifiedLoading(false);});
     return ()=>controller.abort();
   },[]);
@@ -98,7 +98,7 @@ export default function AnimeExplorer({onBack}:{onBack:()=>void}) {
       <section className="collection verified-anime-shelf">
         <div className="heading"><div><small>FILE-SPECIFIC RIGHTS APPROVAL</small><h2>Verified Free-to-Watch Anime</h2><p>Only anime with approved, individually reviewed files appear here.</p></div></div>
         {verifiedLoading&&<div className="search-state"><span className="loader"/> Loading verified anime...</div>}
-        {!verifiedLoading&&verifiedAnime.length===0&&<p className="anime-unavailable">No anime episodes or files have passed MovieFinder's rights review yet. This shelf will update when an approved file is added.</p>}
+        {!verifiedLoading&&verifiedError&&<p className="search-message error">{verifiedError}</p>}{!verifiedLoading&&!verifiedError&&verifiedAnime.length===0&&<p className="anime-unavailable">No anime episodes or files have passed MovieFinder's rights review yet. This shelf will update when an approved file is added.</p>}
         <div className="grid anime-grid">{verifiedAnime.map(item=><article className="movie" key={item.id+'-'+item.title} onClick={()=>{setSelected(item);setCandidates([]);setCandidateError('');setSourceChecked(false);}}><div className="poster"><Poster src={item.poster_url} title={item.title}/></div><h3>{item.title}</h3><p>{item.release_date?.slice(0,4)||'Year unavailable'} · Verified anime</p><div className="meta"><span>Approved files</span><b>Free download</b></div></article>)}</div>
       </section>
       <section className="collection"><div className="heading"><div><small>ANILIST CATALOGUE</small><h2>{query.trim().length>=2?'Anime search results':'Trending anime'}</h2><p>{query.trim().length>=2?`Results for “${query.trim()}”`:'Popular and currently trending anime. Search to find a specific title.'}</p></div></div>
