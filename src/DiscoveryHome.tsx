@@ -7,7 +7,7 @@ export type DiscoveryItem = {
   imdb_rating?: string | null; media_type?: 'movie' | 'tv' | 'anime';
 };
 type Props = { onOpen: (item: DiscoveryItem) => void; onAnime: () => void };
-type Shelf = { key: string; title: string; eyebrow: string; items: DiscoveryItem[]; anime?: boolean };
+type Shelf = { key: string; title: string; eyebrow: string; items: DiscoveryItem[]; anime?: boolean; emptyMessage?: string };
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
 function ShelfRow({ shelf, onOpen, onAnime }: { shelf: Shelf; onOpen: Props['onOpen']; onAnime: Props['onAnime'] }) {
@@ -18,7 +18,7 @@ function ShelfRow({ shelf, onOpen, onAnime }: { shelf: Shelf; onOpen: Props['onO
     {shelf.items.length ? <div className="discover-row">{shelf.items.map(item => <button className="discover-card" key={item.id} onClick={() => shelf.anime ? onAnime() : onOpen(item)}>
       <span className="discover-poster">{item.poster_url ? <img src={`${API_BASE}/api/v1/artwork?url=${encodeURIComponent(item.poster_url)}`} alt="" loading="lazy" decoding="async"/> : <span className="discover-poster-fallback"><Film/></span>}</span>
       <span className="discover-card-title">{item.title}</span><span className="discover-card-meta">{item.release_date?.slice(0,4) || 'Year unavailable'} · {item.genre || 'Movie'}</span>
-    </button>)}</div> : <p className="discover-empty">This shelf is not available right now.</p>}
+    </button>)}</div> : <p className="discover-empty">{shelf.emptyMessage || 'This shelf is not available right now.'}</p>}
   </section>;
 }
 
@@ -46,8 +46,8 @@ export default function DiscoveryHome({onOpen,onAnime}:Props) {
   ];
   const lower:Shelf[]=[
     {key:'recently_released',title:'Recently Released',eyebrow:'NEW RELEASES',items:shelves.recently_released||[]},
-    {key:'free_to_watch',title:'Free to Watch',eyebrow:'RIGHTS VERIFIED IN OUR CATALOG',items:shelves.free_to_watch||[]},
-    {key:'recently_added',title:'Recently Added',eyebrow:'NEWLY APPROVED BY MOVIEFINDER',items:shelves.recently_added||[]},
+    {key:'free_to_watch',title:'Free to Watch',eyebrow:'RIGHTS VERIFIED IN OUR CATALOG',items:shelves.free_to_watch||[],emptyMessage:'Verified public-domain titles appear here after review.'},
+    {key:'recently_added',title:'Recently Added',eyebrow:'NEWLY APPROVED BY MOVIEFINDER',items:shelves.recently_added||[],emptyMessage:'Newly approved titles from the last 30 days will appear here.'},
     {key:'popular',title:'Popular Picks',eyebrow:'MORE TO EXPLORE',items:shelves.popular||[]},
   ];
   return <div className="discover-home">
@@ -56,6 +56,5 @@ export default function DiscoveryHome({onOpen,onAnime}:Props) {
     {upper.map(shelf=><ShelfRow key={shelf.key} shelf={shelf} onOpen={onOpen} onAnime={onAnime}/>)}
     <div id="discover-lower-sentinel" aria-hidden="true"/>
     {showLower&&lower.map(shelf=><ShelfRow key={shelf.key} shelf={shelf} onOpen={onOpen} onAnime={onAnime}/>)}
-    {!loading&&!error&&(shelves.free_to_watch||[]).length===0&&<p className="discover-honesty">The Free to Watch shelf will appear when titles with approved, file-specific rights records are available. We will not fill it with unverified listings.</p>}
   </div>;
 }
