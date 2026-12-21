@@ -224,3 +224,45 @@
 .about-credit-content a{display:block;margin-top:9px;color:#d9b578;text-decoration:none;font-weight:700}
 .about-credit-content a:hover{text-decoration:underline}
 @media(max-width:700px){.about-credit{order:3}.about-credit-content{right:auto;left:0}}
+
+/* Homepage discovery shelves: responsive horizontal rows for public cached feeds. */
+.discover-home{max-width:1600px;margin:0 auto;padding:20px clamp(18px,6vw,92px) 50px}
+.discover-loading{display:flex;align-items:center;gap:10px;color:#aaa;font-size:12px;padding:14px 0}
+.discover-shelf{padding:22px 0 15px;border-bottom:1px solid #ffffff12;content-visibility:auto;contain-intrinsic-size:360px}
+.discover-shelf-heading{display:flex;align-items:end;justify-content:space-between;gap:12px;margin-bottom:16px}
+.discover-shelf-heading small{font-size:9px;letter-spacing:1.7px;color:#d9b578;font-weight:700}
+.discover-shelf-heading h2{font:500 27px 'Playfair Display',serif;margin:6px 0 0}
+.discover-shelf-heading button{display:flex;align-items:center;gap:4px;border:0;background:none;color:#d9b578;font-size:11px;white-space:nowrap}
+.discover-row{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(125px,15%);gap:14px;overflow-x:auto;overscroll-behavior-x:contain;padding:2px 2px 12px;scrollbar-width:thin;scrollbar-color:#51483b transparent}
+.discover-card{min-width:0;text-align:left;padding:0;border:0;background:none;color:inherit;display:flex;flex-direction:column;gap:7px}
+.discover-poster{display:block;aspect-ratio:2/3;overflow:hidden;border-radius:7px;background:#191b24}
+.discover-poster img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .25s}
+.discover-card:hover img{transform:scale(1.04)}
+.discover-poster-fallback{height:100%;display:grid;place-items:center;color:#d9b578}
+.discover-card-title{font-size:11px;font-weight:700;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.discover-card-meta{font-size:9px;color:#85848c;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.discover-empty{color:#888;font-size:11px;padding:10px 0}
+.discover-honesty{font-size:10px;color:#888;line-height:1.6;margin:16px 0 0}
+#discover-lower-sentinel{height:1px}
+@media(max-width:700px){.discover-home{padding:10px 18px 36px}.discover-shelf{padding:18px 0 12px}.discover-shelf-heading h2{font-size:23px}.discover-row{grid-auto-columns:38%;gap:11px}.discover-card-title{font-size:10px}}
+
+/* Discovery home follows the same poster-card layout as search results. */
+.discover-hero{min-height:0;padding-top:30px;padding-bottom:24px}
+.discover-hero .hero-copy>small,.discover-hero .hero-copy>h1,.discover-hero .hero-copy>p,.discover-hero .quick-searches,.discover-hero .features{display:none}
+.discover-hero .search{margin-top:0;max-width:680px}
+.discover-home{padding-top:8px}
+.discover-shelf{padding:20px 0 26px}
+.discover-shelf-heading{margin-bottom:18px}
+.discover-shelf-heading h2{font-size:27px}
+.discover-grid{grid-auto-flow:initial;grid-auto-columns:initial;overflow:visible;padding:0;scrollbar-width:auto}
+.discover-movie{cursor:pointer}
+.discover-movie:focus-visible{outline:2px solid #d9b578;outline-offset:4px;border-radius:6px}
+.discover-movie .poster{aspect-ratio:2/3}
+.discover-movie .meta{align-items:center}
+@media(max-width:700px){
+  .discover-hero{padding:18px 18px 14px;min-height:0}
+  .discover-home{padding:4px 18px 32px}
+  .discover-shelf{padding:16px 0 20px}
+  .discover-shelf-heading h2{font-size:23px}
+  .discover-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 13px}
+}
