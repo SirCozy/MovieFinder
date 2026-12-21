@@ -169,7 +169,7 @@ export default function App() {
           throw new Error(body.detail || 'Search is temporarily unavailable. Please try again.');
         }
         const data = await response.json() as SearchResponse;
-        const mapped = (data.results || []).map(item => ({
+        const mapped: Movie[] = (data.results || []).map(item => ({
           id: item.id,
           title: item.title || 'Untitled',
           year: item.release_date ? Number(item.release_date.slice(0, 4)) || null : null,
