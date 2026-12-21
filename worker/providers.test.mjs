@@ -1,0 +1,100 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { filterFreeProviderRows, getProviderTerritory, handleProviderRequest, resolveExactAnimeTitle } from "./providers.ts";
+
+function fakeDb() {
+  const writes: string[] = [];
+  return {
+    writes,
+    prepare(sql: string) {
+      return {
+        bind() { return this; },
+        async first() { return { request_count: 1 }; },
+        async run() { writes.push(sql); return { success: true }; },
+      };
+    },
+  };
+}
+function requestWithCountry(url: string, country: string, init?: RequestInit) {
+  const request = new Request(url, init);
+  Object.defineProperty(request, "cf", { value: { country } });
+  return request;
+}
+
+test("provider territory comes only from Cloudflare country metadata", () => {
+  assert.equal(getProviderTerritory(requestWithCountry("https://example.test", "NG")), "NG");
+  assert.equal(getProviderTerritory(new Request("https://example.test", { headers: { "CF-IPCountry": "US" } })), null);
+  assert.equal(getProviderTerritory(requestWithCountry("https://example.test", "XXx")), null);
+});
+
+test("anime resolver requires one exact title and year match", () => {
+  assert.equal(resolveExactAnimeTitle([{ id: 9, name: "Frieren: Beyond Journey's End", year: 2023, type: "tv_series" }], "Frieren: Beyond Journey's End", "2023"), 9);
+  assert.equal(resolveExactAnimeTitle([{ id: 9, name: "Frieren", year: 2023, type: "tv_series" }], "Frieren", "2023"), 9);
+  assert.equal(resolveExactAnimeTitle([{ id: 9, name: "Frieren", year: 2023, type: "tv_series" }, { id: 10, name: "Frieren", year: 2023, type: "tv_series" }], "Frieren", "2023"), null);
+  assert.equal(resolveExactAnimeTitle([{ id: 9, name: "Frieren", year: 2022, type: "tv_series" }], "Frieren", "2023"), null);
+  assert.equal(resolveExactAnimeTitle([{ id: 9, name: "Frieren", year: 2023, type: "person" }], "Frieren", "2023"), null);
+});
+
+test("only free providers for the requested territory and title-specific HTTPS links survive", () => {
+  const providers = filterFreeProviderRows([
+    { source_id: 1, name: "Plex", type: "free", region: "NG", web_url: "https://watch.plex.tv/movie/example" },
+    { source_id: 2, name: "Tubi", type: "free", region: "US", web_url: "https://tubitv.com/movies/123/example" },
+    { source_id: 3, name: "Netflix", type: "sub", region: "NG", web_url: "https://www.netflix.com/title/123" },
+    { source_id: 4, name: "YouTube", type: "free", region: "NG", web_url: "https://youtube.com/" },
+    { source_id: 5, name: "Unsafe", type: "free", region: "NG", web_url: "http://example.com/watch/123" },
+  ], "NG");
+  assert.deepEqual(providers.map(provider => provider.name), ["Plex"]);
+});
+
+test("provider resolver uses Cloudflare territory, title-specific matches, and records click events separately", async () => {
+  const originalFetch = globalThis.fetch;
+  const db = fakeDb();
+  const requests: string[] = [];
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    requests.push(url.href);
+    if (url.pathname === "/v1/search/") return new Response(JSON.stringify({
+      title_results: [{ id: 987, name: "Frieren", year: 2023, type: "tv_series" }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (url.pathname === "/v1/title/987/sources/") return new Response(JSON.stringify([
+      { source_id: 11, name: "Plex", type: "free", region: "NG", web_url: "https://watch.plex.tv/show/frieren" },
+      { source_id: 12, name: "Tubi", type: "free", region: "US", web_url: "https://tubitv.com/series/1/frieren" },
+    ]), { status: 200, headers: { "Content-Type": "application/json" } });
+    throw new Error("Unexpected Watchmode request: " + url.href);
+  };
+  try {
+    const response = await handleProviderRequest(requestWithCountry(
+      "https://moviefinder.test/api/v1/providers/anime/anilist-123?title=Frieren&year=2023", "NG",
+    ), { DB: db, WATCHMODE_API_KEY: "test-key", WATCHMODE_REGIONS: "US,NG" });
+    assert.ok(response);
+    assert.equal(response.status, 200);
+    const payload = await response.json() as any;
+    assert.equal(payload.territory, "NG");
+    assert.deepEqual(payload.providers.map((provider: any) => provider.name), ["Plex"]);
+    assert.ok(requests.some(value => value.includes("regions=NG")));
+    const click = await handleProviderRequest(new Request("https://moviefinder.test/api/v1/providers/click", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ media_type: "anime", media_id: "anilist-123", provider_id: 11 }),
+    }), { DB: db });
+    assert.ok(click);
+    assert.equal(click.status, 202);
+    assert.ok(db.writes.some(sql => sql.includes("provider_click")));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("provider resolver does not call Watchmode outside configured territories", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error("Watchmode must not be called"); };
+  try {
+    const response = await handleProviderRequest(requestWithCountry(
+      "https://moviefinder.test/api/v1/providers/anime/anilist-123?title=Frieren&year=2023", "NG",
+    ), { DB: fakeDb(), WATCHMODE_API_KEY: "test-key", WATCHMODE_REGIONS: "US,CA,GB" });
+    assert.ok(response);
+    assert.equal(response.status, 200);
+    const payload = await response.json() as any;
+    assert.equal(payload.status, "territory_not_enabled");
+    assert.deepEqual(payload.providers, []);
+  } finally { globalThis.fetch = originalFetch; }
+});
