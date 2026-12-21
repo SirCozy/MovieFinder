@@ -31,7 +31,7 @@ export default function AdminDashboard() {
   const [rightsReviews, setRightsReviews] = useState<RightsReview[]>([]);
   const [rightsBusy, setRightsBusy] = useState(false);
   const [rightsMessage, setRightsMessage] = useState("");
-  const [rightsDraft, setRightsDraft] = useState({source:"internet_archive",media_type:"movie",provider:"tmdb",external_id:"",title:"",episode_label:"",identifier:"",reviewer:"",rights_authority_evidence:"",license_text:"",file_inspection_note:"",approved_file_names:"",rights_confirmed:false,license_applies_to_file:false,attribution_reviewed:false});
+  const [rightsDraft, setRightsDraft] = useState({source:"internet_archive",media_type:"movie",provider:"tmdb",external_id:"",title:"",episode_label:"",identifier:"",reviewer:"",rights_authority_evidence:"",license_text:"",file_inspection_note:"",approved_file_names:"",rights_confirmed:false,license_applies_to_file:false,attribution_reviewed:false,rights_basis:"public_domain",license_url:"",licensor_name:"",licensor_authority_url:"",licensor_authority_verified:false,creator:"",attribution_title:"",attribution_source_url:"",attribution_changes:"No changes made."});
   const [security, setSecurity] = useState<Security | null>(null);
   const [reports, setReports] = useState<ReportsData | null>(null);
   const [sponsorBusy, setSponsorBusy] = useState(false);
@@ -91,6 +91,15 @@ export default function AdminDashboard() {
     try {
       const evidence = {
         title: rightsDraft.title.trim(),
+        rights_basis: rightsDraft.rights_basis,
+        license_url: rightsDraft.license_url.trim(),
+        licensor_name: rightsDraft.licensor_name.trim(),
+        licensor_authority_url: rightsDraft.licensor_authority_url.trim(),
+        licensor_authority_verified: rightsDraft.licensor_authority_verified,
+        creator: rightsDraft.creator.trim(),
+        attribution_title: rightsDraft.attribution_title.trim(),
+        attribution_source_url: rightsDraft.attribution_source_url.trim(),
+        attribution_changes: rightsDraft.attribution_changes.trim(),
         reviewer: rightsDraft.reviewer.trim(),
         rights_authority_evidence: rightsDraft.rights_authority_evidence.trim(),
         license_text: rightsDraft.license_text.trim(),
@@ -233,6 +242,20 @@ export default function AdminDashboard() {
             <label>Reviewer<input required value={rightsDraft.reviewer} onChange={e=>setRightsDraft({...rightsDraft,reviewer:e.target.value})}/></label>
             <label>Rights-holder / authoritative evidence<textarea required value={rightsDraft.rights_authority_evidence} onChange={e=>setRightsDraft({...rightsDraft,rights_authority_evidence:e.target.value})} placeholder="Link or explanation establishing who owns the rights and their authority"/></label>
             <label>Exact license text<textarea required value={rightsDraft.license_text} onChange={e=>setRightsDraft({...rightsDraft,license_text:e.target.value})}/></label>
+            <label>Rights basis<select value={rightsDraft.rights_basis} onChange={e=>{const rights_basis=e.target.value;const license_url=rights_basis==="cc0"?"https://creativecommons.org/publicdomain/zero/1.0/":rights_basis==="cc_by_4_0"?"https://creativecommons.org/licenses/by/4.0/":rights_basis==="pdm_supporting"?"https://creativecommons.org/publicdomain/mark/1.0/":"";setRightsDraft({...rightsDraft,rights_basis,license_url});}}>
+              <option value="public_domain">Public domain / other documented legal basis</option>
+              <option value="cc0">CC0 1.0</option>
+              <option value="cc_by_4_0">CC BY 4.0</option>
+              <option value="pdm_supporting">Public Domain Mark (supporting hint only)</option>
+            </select></label>
+            <label>Canonical license URL<input type="url" value={rightsDraft.license_url} onChange={e=>setRightsDraft({...rightsDraft,license_url:e.target.value})} placeholder="Use the exact Creative Commons URL"/></label>
+            <label>Licensor / rights-holder name<input value={rightsDraft.licensor_name} onChange={e=>setRightsDraft({...rightsDraft,licensor_name:e.target.value})} placeholder="Person or organization granting the rights"/></label>
+            <label>Licensor authority evidence URL<input type="url" value={rightsDraft.licensor_authority_url} onChange={e=>setRightsDraft({...rightsDraft,licensor_authority_url:e.target.value})} placeholder="Official creator, studio or rights-holder page"/></label>
+            <label><input type="checkbox" checked={rightsDraft.licensor_authority_verified} onChange={e=>setRightsDraft({...rightsDraft,licensor_authority_verified:e.target.checked})}/> I verified this licensor is the rights holder or is authorized to license this exact work.</label>
+            <label>Creator (required for CC BY)<input value={rightsDraft.creator} onChange={e=>setRightsDraft({...rightsDraft,creator:e.target.value})} placeholder="Original creator or credited author"/></label>
+            <label>Attribution title<input value={rightsDraft.attribution_title} onChange={e=>setRightsDraft({...rightsDraft,attribution_title:e.target.value})} placeholder="Title to use in the credit"/></label>
+            <label>Attribution source URL<input type="url" value={rightsDraft.attribution_source_url} onChange={e=>setRightsDraft({...rightsDraft,attribution_source_url:e.target.value})} placeholder="Original work or source page"/></label>
+            <label>Changes made<input value={rightsDraft.attribution_changes} onChange={e=>setRightsDraft({...rightsDraft,attribution_changes:e.target.value})} placeholder="No changes made, or describe changes"/></label>
             <label>File inspection notes<textarea required value={rightsDraft.file_inspection_note} onChange={e=>setRightsDraft({...rightsDraft,file_inspection_note:e.target.value})}/></label>
             <label>Approved video filenames (one exact filename per line)<textarea value={rightsDraft.approved_file_names} onChange={e=>setRightsDraft({...rightsDraft,approved_file_names:e.target.value})} placeholder="Only filenames actually inspected"/></label>
             <label><input type="checkbox" checked={rightsDraft.rights_confirmed} onChange={e=>setRightsDraft({...rightsDraft,rights_confirmed:e.target.checked})}/> Rights authority confirmed</label>
