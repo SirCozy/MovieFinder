@@ -1534,10 +1534,49 @@ async function discoverHome(env:Env):Promise<Response> {
   const recentlyAdded=verifiedMovies.filter(item=>Number.isFinite(Date.parse(item.added_at))&&Date.parse(item.added_at)>=Date.now()-30*86400000).slice(0,12);
   return json({shelves:{trending_movies:trending.slice(0,16),popular_tv:items(tv).slice(0,16),trending_anime:items(anime).slice(0,16),recently_released:recent,free_to_watch:verifiedMovies.slice(0,12),recently_added:recentlyAdded,popular:items(popular).slice(0,12),verified_anime:verifiedAnime.slice(0,30)},availability:{movies:movies.status==='fulfilled',tv:tv.status==='fulfilled',anime:anime.status==='fulfilled',recent:releases.status==='fulfilled'&&tvReleases.status==='fulfilled',verified_free:approved.status==='fulfilled'&&verifiedMovies.length>0,verified_anime:approved.status==='fulfilled'&&verifiedAnime.length>0,recently_added:approved.status==='fulfilled'}},200,{'Cache-Control':'public, max-age=900, s-maxage=1800'});
 }
+async function verifiedAnimeFiles(url: URL, env: Env): Promise<Response> {
+  const externalId = (url.searchParams.get('external_id') || '').trim();
+  if (externalId && !/^[1-9][0-9]{0,9}$/.test(externalId)) return error('Enter a valid AniList ID.', 422);
+  const rows = await env.DB.prepare("SELECT r.id AS review_id, r.identifier, r.external_id, r.episode_label, r.evidence_json, r.created_at, f.id AS file_id, f.filename, f.format, f.size_bytes, f.episode_label AS file_episode_label FROM rights_reviews r JOIN approved_media_files f ON f.review_id=r.id WHERE r.source='internet_archive' AND r.media_type='anime' AND r.provider='anilist' AND r.review_status='approved' AND r.availability_status='free_verified' AND (?='' OR r.external_id=?) ORDER BY r.created_at DESC, f.id ASC LIMIT 200")
+    .bind(externalId, externalId).all<any>();
+  const grouped = new Map<string, any>();
+  for (const row of rows.results || []) {
+    let evidence: any = {};
+    try { evidence = JSON.parse(row.evidence_json); } catch { continue; }
+    if (evaluateRights(evidence).availability_status !== 'free_verified') continue;
+    const key = String(row.review_id);
+    if (!grouped.has(key)) grouped.set(key, {
+      id: 'anilist-' + row.external_id, anilist_id: Number(row.external_id),
+      title: String(evidence.title || evidence.work_title || 'Untitled anime'),
+      overview: String(evidence.overview || ''),
+      release_date: evidence.release_date || (evidence.year ? String(evidence.year).slice(0,4) + '-01-01' : null),
+      genre: evidence.genre || 'Anime', poster_url: evidence.poster_url || null,
+      source_url: 'https://anilist.co/anime/' + row.external_id, media_type: 'anime', files: [],
+    });
+    grouped.get(key).files.push({
+      id: Number(row.file_id), filename: row.filename, name: row.filename, format: row.format,
+      size_bytes: row.size_bytes == null ? null : Number(row.size_bytes),
+      episode_label: row.file_episode_label || row.episode_label || null,
+      download_url: '/api/v1/download/' + row.file_id,
+    });
+  }
+  return json({ results: Array.from(grouped.values()) });
+}
+async function downloadApprovedFile(fileId: number, env: Env): Promise<Response> {
+  const row = await env.DB.prepare("SELECT f.id, f.filename, r.identifier FROM approved_media_files f JOIN rights_reviews r ON r.id=f.review_id WHERE f.id=? AND r.source='internet_archive' AND r.review_status='approved' AND r.availability_status='free_verified'")
+    .bind(fileId).first<{id:number;filename:string;identifier:string}>();
+  if (!row) return error('This file has not been approved for direct download.', 404);
+  const destination = archiveDownloadUrl(row.identifier, row.filename);
+  if (!destination) return error('The approved file path is invalid. Contact the MovieFinder team.', 409);
+  const updated = await env.DB.prepare("UPDATE approved_media_files SET download_count=download_count+1 WHERE id=? AND EXISTS (SELECT 1 FROM rights_reviews r WHERE r.id=approved_media_files.review_id AND r.source='internet_archive' AND r.review_status='approved' AND r.availability_status='free_verified')")
+    .bind(fileId).run();
+  if (Number(updated.meta?.changes || 0) !== 1) return error('This file is no longer approved for direct download.', 404);
+  return new Response(null, { status: 302, headers: { Location: destination, ...SECURITY_HEADERS, 'Cache-Control': 'no-store' } });
+}
 async function handleWorkerRequest(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/health" && request.method === "GET") return json({ status: "ok", service: "moviefinder-api" });
-    const rateBucket = url.pathname === "/api/v1/discover" || url.pathname === "/api/v1/catalog/search" || url.pathname === "/api/v1/catalog/title" || url.pathname === "/api/v1/anime/search" || url.pathname === "/api/v1/anime/featured" || url.pathname === "/api/v1/movies/search" ? "catalog"
+    const downloadMatch = url.pathname.match(/^\/api\/v1\/download\/([1-9][0-9]{0,14})$/);\n    const rateBucket = downloadMatch ? "downloads" : url.pathname === "/api/v1/discover" || url.pathname === "/api/v1/catalog/search" || url.pathname === "/api/v1/catalog/title" || url.pathname === "/api/v1/anime/search" || url.pathname === "/api/v1/anime/featured" || url.pathname === "/api/v1/anime/verified" || url.pathname === "/api/v1/movies/search" ? "catalog"
       : url.pathname === "/api/v1/download-candidates" ? "downloads"
       : url.pathname === "/api/v1/subtitles/search" ? "downloads"
       : url.pathname === "/api/v1/subtitles/download" ? "downloads"
@@ -1551,10 +1590,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       const limited = await enforceApiLimit(request, env, rateBucket);
       if (limited) return limited;
     }
-    if (url.pathname === "/api/v1/artwork" && request.method === "GET") return proxyArtwork(request);
+    if (url.pathname === "/api/v1/artwork" && request.method === "GET") return proxyArtwork(request);\n    if (downloadMatch && request.method === "GET") return downloadApprovedFile(Number(downloadMatch[1]), env);
     if (url.pathname === "/api/v1/discover" && request.method === "GET") { const cacheRequest = new Request(`${url.origin}${url.pathname}`, { method: "GET" }); return cacheWorkerResponse(cacheRequest, 1800, () => discoverHome(env)).catch(() => error("Discovery shelves are temporarily unavailable. Please try again.", 502)); }
     if (url.pathname === "/api/v1/catalog/search" && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchOpenCatalog(url, env)).catch(() => error("Search provider is temporarily unavailable. Please try again.", 502));
-    if ((url.pathname === "/api/v1/anime/search" || url.pathname === "/api/v1/anime/featured") && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchAniListAnime(url)).catch(() => error("Anime search is temporarily unavailable. Please try again.", 502));
+    if (url.pathname === "/api/v1/anime/verified" && request.method === "GET") return verifiedAnimeFiles(url, env);\n    if ((url.pathname === "/api/v1/anime/search" || url.pathname === "/api/v1/anime/featured") && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchAniListAnime(url)).catch(() => error("Anime search is temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/catalog/title" && request.method === "GET") return cacheWorkerResponse(request, 300, () => getCatalogTitle(url, env)).catch(() => error("Title details are temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/movies/search" && request.method === "GET") return searchMovies(url, env);
     if (url.pathname === "/api/v1/download-candidates" && request.method === "GET") return searchDownloadCandidates(url, env);
