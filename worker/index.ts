@@ -1373,6 +1373,21 @@ async function rightsReviews(request: Request, env: Env) {
     result.license_review_status = "candidate_requires_human_review";
     result.missing_evidence.push("approved_file_names");
   }
+  const archiveFiles = new Map<string, {format:string;size_bytes:number|null;checksum:string|null}>();
+  if (result.availability_status === 'free_verified') {
+    try {
+      const metadataResponse = await fetch('https://archive.org/metadata/' + encodeURIComponent(identifier), { signal: AbortSignal.timeout(7000) });
+      if (!metadataResponse.ok) return error('Internet Archive could not confirm the approved files. Please retry the review.', 502);
+      const metadataPayload = await metadataResponse.json() as any;
+      const safeFiles = safeVideoFiles(metadataPayload?.files || []);
+      for (const filename of filenames) {
+        const found = safeFiles.find(file => file.name === filename);
+        if (!found) return error('An approved filename was not found as a supported public video file in this Archive item.', 422);
+        const raw = (Array.isArray(metadataPayload?.files) ? metadataPayload.files : []).find((file:any) => file && file.name === filename) || {};
+        archiveFiles.set(filename, { format:found.format, size_bytes:found.size_bytes, checksum:typeof raw.md5 === 'string' ? raw.md5 : typeof raw.sha1 === 'string' ? raw.sha1 : null });
+      }
+    } catch { return error('Internet Archive file metadata could not be checked. No download approval was saved.', 502); }
+  }
   await env.DB.prepare("INSERT INTO rights_reviews (source, identifier, review_status, availability_status, evidence_json, media_type, provider, external_id, episode_label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source, identifier) DO UPDATE SET review_status=excluded.review_status, availability_status=excluded.availability_status, evidence_json=excluded.evidence_json, media_type=excluded.media_type, provider=excluded.provider, external_id=excluded.external_id, episode_label=excluded.episode_label, created_at=CURRENT_TIMESTAMP")
     .bind(source, identifier, result.license_review_status, result.availability_status, JSON.stringify(evidence), mediaType, provider, externalId, episodeLabel).run();
   const review = await env.DB.prepare("SELECT id FROM rights_reviews WHERE source=? AND identifier=?").bind(source, identifier).first<{id:number}>();
@@ -1380,12 +1395,10 @@ async function rightsReviews(request: Request, env: Env) {
   const statements = [env.DB.prepare("DELETE FROM approved_media_files WHERE review_id=?").bind(review.id)];
   if (result.availability_status === "free_verified") {
     for (const filename of filenames) {
-      const format = filename.split(".").pop()?.toLowerCase() || null;
       const metadata = Array.isArray(evidence.approved_files) ? evidence.approved_files.find((file: any) => file && file.filename === filename) : null;
-      const size = Number(metadata?.size_bytes);
-      const checksum = typeof metadata?.checksum === "string" ? metadata.checksum.trim().slice(0, 128) : null;
+      const archiveFile = archiveFiles.get(filename);
       statements.push(env.DB.prepare("INSERT INTO approved_media_files (review_id, filename, format, size_bytes, checksum, episode_label) VALUES (?, ?, ?, ?, ?, ?)")
-        .bind(review.id, filename, format, Number.isSafeInteger(size) && size > 0 ? size : null, checksum,
+        .bind(review.id, filename, archiveFile?.format || null, archiveFile?.size_bytes || null, archiveFile?.checksum || null,
           typeof metadata?.episode_label === "string" ? metadata.episode_label.slice(0, 80) : episodeLabel));
     }
   }
