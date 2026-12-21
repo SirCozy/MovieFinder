@@ -1392,6 +1392,10 @@ async function searchDownloadCandidates(url: URL, env: Env, requesterTerritory: 
     ...(loc.status === "fulfilled" ? loc.value : []),
     ...(commons.status === "fulfilled" ? commons.value : []),
   ];
+  if(loc.status==='fulfilled'){
+    try{const blocked=await env.DB.prepare("SELECT provider_item_id FROM rights_source_blocks WHERE provider='library_of_congress' AND active=1").all<{provider_item_id:string}>();const blockedSet=new Set((blocked.results||[]).map(row=>row.provider_item_id));for(const item of results){if(item.source==='library_of_congress'&&item.source_page){const parsed=new URL(item.source_page);const key=parsed.hostname.toLowerCase()+parsed.pathname.replace(/\/$/,'');if(blockedSet.has(key)){item.source_page=null;item.source_blocked=true;}}}}
+    catch{for(const item of results){if(item.source==='library_of_congress'){item.source_page=null;item.source_blocked=true;}}}
+  }
   const metadataFailures = archive.status === "fulfilled" ? archive.value.metadata_failures : 0;
   const approvalLookupError = archive.status === "fulfilled" ? archive.value.approval_lookup_error : null;
   const archivePartial = metadataFailures > 0 || Boolean(approvalLookupError);
@@ -1464,6 +1468,7 @@ async function submitRightsReport(request: Request, env: Env): Promise<Response>
   if(sourceUrl){const parsed=new URL(sourceUrl),host=parsed.hostname.toLowerCase();
     if(host==='archive.org'||host==='www.archive.org'){const parts=parsed.pathname.split('/').filter(Boolean),identifier=parts[1]||'';if((parts[0]==='details'||parts[0]==='download')&&/^[A-Za-z0-9._-]{1,200}$/.test(identifier)){provider='internet_archive';providerItemId=identifier;if(!fileId)targetType='external_source';}}
     else if(host==='commons.wikimedia.org'){const parts=parsed.pathname.split('/').filter(Boolean),fileTitle=decodeURIComponent(parts.slice(1).join('/'));if(parts[0]==='wiki'&&/^File:[^?#]{1,200}$/i.test(fileTitle)){provider='wikimedia_commons';providerItemId=fileTitle;if(!fileId)targetType='external_source';}}
+    else if(host==='loc.gov'||host==='www.loc.gov'){provider='library_of_congress';providerItemId=host+parsed.pathname.replace(/\/$/,'');if(!fileId)targetType='external_source';}
   }
   if(!fileId&&!providerItemId)return error('Provide an exact MovieFinder download URL or a supported Internet Archive / Wikimedia Commons source URL so the reported link can be identified.',422);
   if(reportType==='counter_notice'&&(Number(originalTarget.file_id||0)!==Number(fileId||0)||(originalTarget.provider||null)!==provider||(originalTarget.provider_item_id||null)!==providerItemId))return error('The counter-notice target must match the original report exactly.',422);
