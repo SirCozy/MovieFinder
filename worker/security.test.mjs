@@ -1157,7 +1157,7 @@ test("rights reports reject URLs that cannot identify a supported target", async
 test("direct download lookup excludes files disabled by a rights report", async () => {
   let lookup = "";
   const db = {
-    prepare(sql) { lookup = sql; return { bind() { return this; }, async first() { return null; }, async run() { return { success: true, meta: { changes: 0 } }; } }; },
+    prepare(sql) { if(sql.includes('SELECT f.id, f.filename, r.identifier')) lookup = sql; return { bind() { return this; }, async first() { return null; }, async run() { return { success: true, meta: { changes: 0 } }; } }; },
   };
   const response = await worker.fetch(new Request("https://example.test/api/v1/download/77"), { DB: db });
   assert.equal(response.status, 404);
