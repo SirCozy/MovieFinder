@@ -42,7 +42,7 @@ const SECURITY_HEADERS = {
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
 };
 const json = (data: unknown, status = 200, extraHeaders: Record<string,string> = {}) => Response.json(data, { status, headers: { ...SECURITY_HEADERS, ...extraHeaders } });
-const ARTWORK_HOSTS = new Set(["images.metahub.space", "upload.wikimedia.org", "static.tvmaze.com", "image.tmdb.org", "images.unsplash.com"]);
+const ARTWORK_HOSTS = new Set(["images.metahub.space", "upload.wikimedia.org", "static.tvmaze.com", "image.tmdb.org", "images.unsplash.com", "s4.anilist.co"]);
 export function isAllowedArtworkUrl(value: unknown): boolean {
   try {
     const parsed = new URL(String(value || ""));
@@ -562,6 +562,74 @@ async function getCatalogTitle(url: URL, env: Env): Promise<Response> {
     runtime: type === "movie" && item.runtime ? `${item.runtime} min` : type === "tv" && item.episode_run_time?.[0] ? `${item.episode_run_time[0]} min/episode` : null,
     director, cast, artwork_source: null, media_type: type,
   }, 200, { "Cache-Control": "public, max-age=300, s-maxage=300" });
+}
+
+
+async function searchAniListAnime(url: URL): Promise<Response> {
+  const query = (url.searchParams.get("query") || "").trim();
+  const page = Number(url.searchParams.get("page") || "1");
+  if (query.length < 2 || query.length > 100 || !Number.isInteger(page) || page < 1 || page > 100) {
+    return error("Query must contain 2 to 100 characters and a valid page.", 422);
+  }
+  const gql = `query ($search: String, $page: Int) {
+    Page(page: $page, perPage: 24) {
+      pageInfo { currentPage hasNextPage lastPage total }
+      media(search: $search, type: ANIME, sort: [SEARCH_MATCH, POPULARITY_DESC]) {
+        id idMal format status episodes averageScore seasonYear genres description
+        siteUrl
+        title { romaji english native }
+        coverImage { large }
+        startDate { year }
+      }
+    }
+  }`;
+  try {
+    const response = await fetch("https://graphql.anilist.co", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json", "User-Agent": "MovieFinder/0.1 (anime metadata discovery)" },
+      body: JSON.stringify({ query: gql, variables: { search: query, page } }),
+    });
+    if (!response.ok) return error("Anime metadata is temporarily unavailable. Please try again.", 502);
+    const payload = await response.json() as any;
+    const pageData = payload?.data?.Page;
+    const media = Array.isArray(pageData?.media) ? pageData.media : [];
+    const results = media.map((item: any) => {
+      const title = String(item?.title?.english || item?.title?.romaji || item?.title?.native || "").trim();
+      if (!title || !Number.isInteger(Number(item?.id))) return null;
+      const year = Number(item?.startDate?.year || item?.seasonYear) || null;
+      const score = Number(item?.averageScore);
+      const description = String(item?.description || "").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim();
+      const genres = Array.isArray(item?.genres) ? item.genres.filter((v: unknown) => typeof v === "string").slice(0, 3) : [];
+      const format = String(item?.format || "ANIME").replace(/_/g, " ").toLowerCase();
+      return {
+        id: `anilist-${Number(item.id)}`,
+        title,
+        overview: description.slice(0, 1800),
+        release_date: year ? `${year}-01-01` : null,
+        genre: [format, ...genres].join(" · "),
+        poster_url: typeof item?.coverImage?.large === "string" ? item.coverImage.large : null,
+        source_url: typeof item?.siteUrl === "string" ? item.siteUrl : `https://anilist.co/anime/${Number(item.id)}`,
+        imdb_rating: Number.isFinite(score) && score > 0 ? (score / 10).toFixed(1) : null,
+        runtime: item?.episodes ? `${Number(item.episodes)} episodes` : null,
+        director: null,
+        cast: [],
+        media_type: "anime",
+        anime_status: String(item?.status || "").toLowerCase(),
+        anilist_id: Number(item.id),
+        mal_id: item?.idMal || null,
+      };
+    }).filter(Boolean);
+    return json({
+      provider: "anilist",
+      media_type: "anime",
+      page: Number(pageData?.pageInfo?.currentPage || page),
+      total_pages: Number(pageData?.pageInfo?.lastPage || 1),
+      total_results: Number(pageData?.pageInfo?.total || results.length),
+      results,
+    });
+  } catch {
+    return error("Anime metadata provider is temporarily unavailable. Please try again.", 502);
+  }
 }
 
 async function searchOpenCatalog(url: URL, env: Env) {
@@ -1363,7 +1431,7 @@ async function activeSponsors(env: Env): Promise<Response> {
 async function handleWorkerRequest(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/health" && request.method === "GET") return json({ status: "ok", service: "moviefinder-api" });
-    const rateBucket = url.pathname === "/api/v1/catalog/search" || url.pathname === "/api/v1/catalog/title" || url.pathname === "/api/v1/movies/search" ? "catalog"
+    const rateBucket = url.pathname === "/api/v1/catalog/search" || url.pathname === "/api/v1/catalog/title" || url.pathname === "/api/v1/anime/search" || url.pathname === "/api/v1/movies/search" ? "catalog"
       : url.pathname === "/api/v1/download-candidates" ? "downloads"
       : url.pathname === "/api/v1/subtitles/search" ? "downloads"
       : url.pathname === "/api/v1/subtitles/download" ? "downloads"
@@ -1379,6 +1447,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
     }
     if (url.pathname === "/api/v1/artwork" && request.method === "GET") return proxyArtwork(request);
     if (url.pathname === "/api/v1/catalog/search" && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchOpenCatalog(url, env)).catch(() => error("Search provider is temporarily unavailable. Please try again.", 502));
+    if (url.pathname === "/api/v1/anime/search" && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchAniListAnime(url)).catch(() => error("Anime search is temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/catalog/title" && request.method === "GET") return cacheWorkerResponse(request, 300, () => getCatalogTitle(url, env)).catch(() => error("Title details are temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/movies/search" && request.method === "GET") return searchMovies(url, env);
     if (url.pathname === "/api/v1/download-candidates" && request.method === "GET") return searchDownloadCandidates(url, env);
