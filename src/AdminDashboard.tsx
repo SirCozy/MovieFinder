@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Activity, BarChart3, CalendarDays, Heart, KeyRound, RefreshCw, Users, Megaphone, Trash2, ShieldAlert } from "lucide-react";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
-type RightsReview = { source:string; identifier:string; media_type?:string; provider?:string|null; external_id?:string|null; episode_label?:string|null; review_status:string; availability_status:string; created_at:string };
+type RightsReview = { source:string; identifier:string; media_type?:string; provider?:string|null; external_id?:string|null; episode_label?:string|null; download_count?:number; review_status:string; availability_status:string; created_at:string };
 type Feedback = { id:number; category:string; message:string; contact_email:string|null; status:string; created_at:string };
 type Sponsor = { id:number; placement_key:string; sponsor_name:string; label:string; creative_url:string; destination_url:string; is_enabled:number; starts_at:string|null; ends_at:string|null };
 type Security = {
@@ -241,7 +241,7 @@ export default function AdminDashboard() {
             <button className="admin-refresh" disabled={rightsBusy}>{rightsBusy?"Saving…":"Save rights review"}</button>
           </form>
           {rightsMessage && <p className="admin-empty">{rightsMessage}</p>}
-          <div className="sponsor-list">{rightsReviews.length?rightsReviews.slice(0,20).map((item,index)=><article key={item.source+item.identifier+index}><div><b>{item.identifier}</b><small>{item.media_type||"movie"} · {item.provider||"legacy"} {item.external_id||""} · {item.availability_status} · {item.review_status}</small></div></article>):<p className="admin-empty">No rights reviews recorded yet.</p>}</div>
+          <div className="sponsor-list">{rightsReviews.length?rightsReviews.slice(0,20).map((item,index)=><article key={item.source+item.identifier+index}><div><b>{item.identifier}</b><small>{item.media_type||"movie"} · {item.provider||"legacy"} {item.external_id||""} · {item.availability_status} · {item.review_status} · {item.download_count||0} downloads</small></div></article>):<p className="admin-empty">No rights reviews recorded yet.</p>}</div>
         </section>
 
         <section className="admin-panel sponsor-admin">
