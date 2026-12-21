@@ -34,13 +34,14 @@ export default function AnimeExplorer({onBack}:{onBack:()=>void}) {
   useEffect(()=>{try{localStorage.setItem('moviefinder-anime-watchlist',JSON.stringify(saved))}catch{}},[saved]);
   useEffect(()=>{
     const term=query.trim();
-    if(term.length<2){setItems([]);setLoading(false);setError('');return;}
+    if(term.length===1){setItems([]);setLoading(false);setError('');return;}
     const controller=new AbortController();
     const timer=window.setTimeout(async()=>{
       setLoading(true);setError('');
       try{
-        const params=new URLSearchParams({query:term,page:String(page)});
-        const response=await fetch(`${API_BASE}/api/v1/anime/search?${params}`,{signal:controller.signal});
+        const params=new URLSearchParams({... (term ? {query:term} : {}),page:String(page)});
+        const endpoint=term?'/api/v1/anime/search':'/api/v1/anime/featured';
+        const response=await fetch(`${API_BASE}${endpoint}?${params}`,{signal:controller.signal});
         const data=await response.json().catch(()=>({}));
         if(!response.ok)throw new Error(data.detail||'Anime search is temporarily unavailable.');
         setItems(Array.isArray(data.results)?data.results:[]);
@@ -67,11 +68,11 @@ export default function AnimeExplorer({onBack}:{onBack:()=>void}) {
     <header><a className="brand" href="#top" onClick={e=>{e.preventDefault();onBack()}}><span className="mark"><Film size={20}/></span>movie<span>finder</span></a><nav><button onClick={onBack}>Movies & TV</button><button className="active">Anime</button></nav><button className="watch" onClick={onBack}><ArrowLeft size={16}/> Back</button></header>
     <main id="top">
       <section className="hero anime-hero"><div className="hero-copy"><small>ANIME DISCOVERY · AD-FREE</small><h1>Enter the world<br/><em>of anime.</em></h1><p>Discover anime films and series, explore titles and check for legally verified free downloads. Anime metadata does not automatically mean a free download is available.</p><div className="search"><Search/><input value={query} onChange={e=>{setQuery(e.target.value);setPage(1)}} placeholder="Search anime titles in English or Japanese..." aria-label="Search anime"/></div><div className="quick-searches"><span>Try</span>{['Naruto','One Piece','Frieren','Your Name'].map(name=><button key={name} onClick={()=>{setQuery(name);setPage(1)}}>{name}</button>)}</div></div></section>
-      <section className="collection"><div className="heading"><div><small>ANILIST CATALOGUE</small><h2>{query.trim().length>=2?'Anime search results':'Discover anime'}</h2><p>{query.trim().length>=2?`Results for “${query.trim()}”`:'Search anime movies, TV series, OVAs and more.'}</p></div></div>
+      <section className="collection"><div className="heading"><div><small>ANILIST CATALOGUE</small><h2>{query.trim().length>=2?'Anime search results':'Trending anime'}</h2><p>{query.trim().length>=2?`Results for “${query.trim()}”`:'Popular and currently trending anime. Search to find a specific title.'}</p></div></div>
         {loading&&<div className="search-state"><span className="loader"/> Searching anime catalogue...</div>}
         {error&&<div className="search-message error">{error}</div>}
         <div className="grid anime-grid">{items.map(item=><article className="movie" key={item.id} onClick={()=>{setSelected(item);setCandidates([]);setCandidateError('')}}><div className="poster"><Poster src={item.poster_url} title={item.title}/><button className="save" aria-label="Save anime" onClick={e=>{e.stopPropagation();setSaved(old=>old.includes(item.id)?old.filter(id=>id!==item.id):[item.id,...old])}}><Bookmark size={17} fill={saved.includes(item.id)?'currentColor':'none'}/></button></div><h3>{item.title}</h3><p>{item.release_date?.slice(0,4)||'Year unavailable'} · {item.genre||'Anime'}</p><div className="meta"><span>{item.runtime||'Anime'}</span><b>{item.imdb_rating?`Score ${item.imdb_rating}/10`:'AniList'}</b></div></article>)}</div>
-        {!query.trim()&&<div className="empty"><Search/><h3>Find your next anime</h3><p>Search by English or Japanese title to explore the catalogue.</p></div>}
+        {!query.trim()&&items.length===0&&!loading&&!error&&<div className="empty"><Search/><h3>Find your next anime</h3><p>Search by English or Japanese title to explore the catalogue.</p></div>}
         {query.trim().length>0&&query.trim().length<2&&<div className="empty"><Search/><h3>Keep typing</h3><p>Enter at least two characters.</p></div>}
         {!loading&&!error&&query.trim().length>=2&&items.length===0&&<div className="empty"><Film/><h3>No matching anime found</h3><p>Try an alternate title or spelling.</p></div>}
         {totalPages>1&&query.trim().length>=2&&<div className="pagination"><button disabled={page<=1} onClick={()=>setPage(p=>p-1)}>Previous</button><span>Page {page} of {totalPages}</span><button disabled={page>=totalPages} onClick={()=>setPage(p=>p+1)}>Next</button></div>}
