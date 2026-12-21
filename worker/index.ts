@@ -915,15 +915,14 @@ function candidateVideoFiles(files: unknown[]): Array<{name:string;format:string
   });
 }
 
-export function verifyRegistryFileIdentity(input: { title: string; year: string; filename: string; size_bytes: number | null; runtime_seconds: number | null }) {
+export function verifyRegistryFileIdentity(input: { title: string; year: string; candidate_title: string; candidate_year: string; filename: string; size_bytes: number | null; runtime_seconds: number | null }) {
   const filename = input.filename.toLowerCase();
   if (/trailer|teaser|preview|promo|clip|sample|behind.?the.?scenes|featurette|commentary/.test(filename)) return { approved: false, reason_code: "trailer_or_clip" };
   const ext = filename.split(".").pop() || "";
   if (!["mp4", "m4v", "ogv", "ogg", "webm", "mkv", "mov"].includes(ext)) return { approved: false, reason_code: "unsupported_container" };
   if (!input.size_bytes || input.size_bytes < 100 * 1024 * 1024) return { approved: false, reason_code: "size_below_threshold" };
   if (!input.runtime_seconds || input.runtime_seconds < 3600) return { approved: false, reason_code: "identity_unverified" };
-  const filenameYear = filename.match(/(?:18|19|20|21)\d{2}/)?.[0] || "";
-  if (!isExactTitleMatch(input.title, input.filename, input.year, filenameYear) || (filenameYear && filenameYear !== input.year)) return { approved: false, reason_code: "title_year_mismatch" };
+  if (!isExactTitleMatch(input.title, input.candidate_title, input.year, input.candidate_year)) return { approved: false, reason_code: "title_year_mismatch" };
   return { approved: true, reason_code: null };
 }
 async function verifyArchiveFileReachability(identifier: string, filename: string): Promise<{ ok: boolean; reason_code: string | null }> {
@@ -935,7 +934,7 @@ async function verifyArchiveFileReachability(identifier: string, filename: strin
       ? { ok: true, reason_code: null } : { ok: false, reason_code: "source_unavailable" };
   } catch { return { ok: false, reason_code: "head_check_timeout" }; }
 }
-async function searchInternetArchiveCandidates(query: string, year: string, env: Env, mediaType: string | null = null, externalId: string | null = null) {
+async function searchInternetArchiveCandidates(query: string, year: string, env: Env, mediaType: string | null = null, externalId: string | null = null, territory: string | null = null) {
   const search = new URL("https://archive.org/advancedsearch.php");
   const safeQuery = query.replace(/["\\\\]/g, " ").replace(/[():]/g, " ").trim();
   const titleTerms = safeQuery.split(/\s+/).filter(Boolean).slice(0, 8).join(" AND ");
@@ -945,7 +944,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
   search.searchParams.set("page", "1");
   search.searchParams.set("output", "json");
 
-  const archiveDeadline = Date.now() + 8000;
+  const archiveDeadline = Date.now() + 10000;
   const response = await fetch(search, { signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error("Internet Archive returned an error.");
   const payload = await response.json() as any;
@@ -1022,14 +1021,14 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
   let registryLookupError: string | null = null;
   if (mediaType === "movie" && externalId) {
     try {
-      const registry = await env.DB.prepare("SELECT canonical_title, release_year, territory, legal_basis, source_url FROM rights_registry WHERE provider='tmdb' AND external_id=? AND territory='US' AND rights_status='public_domain' LIMIT 1")
-        .bind(externalId).first<{canonical_title:string;release_year:number;territory:string;legal_basis:string;source_url:string}>();
+      const registry = territory ? await env.DB.prepare("SELECT canonical_title, release_year, territory, legal_basis, source_url FROM rights_registry WHERE provider='tmdb' AND external_id=? AND territory=? AND rights_status='public_domain' LIMIT 1")
+        .bind(externalId, territory).first<{canonical_title:string;release_year:number;territory:string;legal_basis:string;source_url:string}>();
       if (registry) {
         for (const item of withFiles) {
           const candidateYear = Number(item.candidate.candidateYear || 0);
           if (normalizeTitle(item.candidate.title) !== normalizeTitle(registry.canonical_title) || candidateYear !== Number(registry.release_year) || item.candidate.yearMismatch || item.candidate.trailerCollection || !item.metadata) continue;
           for (const file of item.files) {
-            const identity = verifyRegistryFileIdentity({ title: registry.canonical_title, year: String(registry.release_year), filename: file.name, size_bytes: file.size_bytes, runtime_seconds: item.runtimeSeconds });
+            const identity = verifyRegistryFileIdentity({ title: registry.canonical_title, year: String(registry.release_year), candidate_title: item.candidate.title, candidate_year: String(candidateYear), filename: file.name, size_bytes: file.size_bytes, runtime_seconds: item.runtimeSeconds });
             if (!identity.approved) { if ((item as any).verification_result?.status !== "approved") (item as any).verification_result = { status: "manual_review", reason_code: identity.reason_code }; continue; }
             const reachable = await verifyArchiveFileReachability(item.candidate.identifier, file.name);
             const verification = {
@@ -1299,7 +1298,7 @@ async function createSubtitleDownload(request: Request, env: Env): Promise<Respo
   } catch { return error("Subtitle download service is temporarily unavailable.", 502); }
 }
 
-async function searchDownloadCandidates(url: URL, env: Env) {
+async function searchDownloadCandidates(url: URL, env: Env, requesterTerritory: string | null = null) {
   const query = (url.searchParams.get("query") || "").trim();
   const year = (url.searchParams.get("year") || "").trim();
   const requestedType = (url.searchParams.get("type") || "").trim();
@@ -1309,7 +1308,7 @@ async function searchDownloadCandidates(url: URL, env: Env) {
   if (mediaType === "anime" && (!externalId || !/^[1-9][0-9]{0,9}$/.test(externalId))) return error("Anime source checks require the AniList ID.", 422);
   if (query.length < 2 || query.length > 120 || (year && !/^(18|19|20|21)\d{2}$/.test(year))) return error("Enter a valid title and optional four-digit release year.", 422);
   const [archive, loc, commons] = await Promise.allSettled([
-    searchInternetArchiveCandidates(query, year, env, mediaType, externalId),
+    searchInternetArchiveCandidates(query, year, env, mediaType, externalId, requesterTerritory),
     searchLibraryOfCongressCandidates(query, year),
     searchWikimediaCommonsCandidates(query, year, env),
   ]);
@@ -1712,7 +1711,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
     if ((url.pathname === "/api/v1/anime/search" || url.pathname === "/api/v1/anime/featured") && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchAniListAnime(url)).catch(() => error("Anime search is temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/catalog/title" && request.method === "GET") return cacheWorkerResponse(request, 300, () => getCatalogTitle(url, env)).catch(() => error("Title details are temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/movies/search" && request.method === "GET") return searchMovies(url, env);
-    if (url.pathname === "/api/v1/download-candidates" && request.method === "GET") return searchDownloadCandidates(url, env);
+    if (url.pathname === "/api/v1/download-candidates" && request.method === "GET") { const country = request.headers.get("CF-IPCountry") || ""; const territory = /^[A-Z]{2}$/.test(country) ? country : null; return searchDownloadCandidates(url, env, territory); }
     if (url.pathname === "/api/v1/subtitles/search" && request.method === "GET") return searchOpenSubtitles(url, env);
     if (url.pathname === "/api/v1/subtitles/download" && request.method === "POST") return createSubtitleDownload(request, env);
     if (url.pathname === "/api/v1/analytics/events" && request.method === "POST") return analytics(request, env);
