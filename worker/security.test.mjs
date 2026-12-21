@@ -644,3 +644,84 @@ test("direct download endpoint does not redirect an unapproved or missing file",
   assert.equal(response.status, 404);
   assert.equal(downloadCount, 0);
 });
+
+
+test("Archive candidates survive a missing approved-file table and expose partial failures", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.hostname === "archive.org" && url.pathname === "/advancedsearch.php") {
+      return new Response(JSON.stringify({ response: { docs: [{
+        identifier: "night-of-the-living-dead-1968-english",
+        title: "Night of the Living Dead",
+        year: "1968",
+        collection: ["publicdomainmovies"],
+        rights: "Public Domain",
+      }] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.hostname === "archive.org" && url.pathname.startsWith("/metadata/")) {
+      return new Response(JSON.stringify({ metadata: { rights: "Public Domain", runtime: "96 min" }, files: [
+        { name: "night-of-the-living-dead.mp4", format: "MPEG4", size: "1000000" },
+      ] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.hostname === "www.loc.gov" || url.hostname === "commons.wikimedia.org") throw new Error("provider unavailable");
+    throw new Error("Unexpected provider URL: " + url.href);
+  };
+  const base = new FakeD1();
+  const db = {
+    prepare(sql) {
+      if (sql.includes("approved_media_files")) {
+        return { bind() { return this; }, async all() { throw new Error("no such table: approved_media_files"); } };
+      }
+      return base.prepare(sql);
+    },
+  };
+  try {
+    const response = await worker.fetch(
+      new Request("https://example.test/api/v1/download-candidates?query=Night%20of%20the%20Living%20Dead&year=1968&type=movie"),
+      { DB: db },
+    );
+    const payload = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(payload.provider_status.internet_archive, "partial");
+    assert.match(payload.provider_errors.internet_archive, /approved-file database/i);
+    const candidate = payload.results.find(item => item.identifier === "night-of-the-living-dead-1968-english");
+    assert.ok(candidate, "Archive candidate should remain visible when the D1 approval table is unavailable");
+    assert.equal(candidate.files.length, 1);
+    assert.equal(candidate.files[0].download_url, null, "D1 lookup failure must never grant a download");
+    assert.equal(candidate.rejection_reason, "approved_file_lookup_unavailable");
+    assert.equal(payload.provider_status.library_of_congress, "unavailable");
+    assert.equal(payload.provider_status.wikimedia_commons, "unavailable");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("Archive metadata failures are visible as partial results instead of a false empty search", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.hostname === "archive.org" && url.pathname === "/advancedsearch.php") {
+      return new Response(JSON.stringify({ response: { docs: [{
+        identifier: "night-of-the-living-dead-1968-english",
+        title: "Night of the Living Dead",
+        year: "1968",
+      }] } }), { status: 200 });
+    }
+    if (url.hostname === "archive.org" && url.pathname.startsWith("/metadata/")) throw new Error("upstream timeout");
+    if (url.hostname === "www.loc.gov" || url.hostname === "commons.wikimedia.org") throw new Error("provider unavailable");
+    throw new Error("Unexpected provider URL: " + url.href);
+  };
+  try {
+    const response = await worker.fetch(
+      new Request("https://example.test/api/v1/download-candidates?query=Night%20of%20the%20Living%20Dead&year=1968&type=movie"),
+      env(),
+    );
+    const payload = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(payload.provider_status.internet_archive, "partial");
+    assert.match(payload.provider_errors.internet_archive, /metadata checks failed/i);
+    const candidate = payload.results.find(item => item.identifier === "night-of-the-living-dead-1968-english");
+    assert.ok(candidate);
+    assert.equal(candidate.metadata_error, "metadata_timeout_or_network_error");
+    assert.equal(candidate.files.length, 0);
+  } finally { globalThis.fetch = originalFetch; }
+});
