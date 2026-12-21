@@ -86,4 +86,3 @@ export function inspectDerivativeOrRemaster(input: {
   if (DERIVATIVE_PATTERN.test(text)) return { flagged: true, reason_code: "derivative_or_remaster" as const };
   return { flagged: false, reason_code: null };
 }
-\n
