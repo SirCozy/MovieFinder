@@ -207,6 +207,7 @@ export function evaluateRights(evidence: Record<string, unknown>) {
   const claimsCreativeCommons = /creativecommons\.org|\bcc0\b|\bcc by\b|creative commons/.test(licenseText);
   if ((evidence.rights_basis === "cc0" && license.license_type !== "cc0") ||
       (evidence.rights_basis === "cc_by_4_0" && license.license_type !== "cc_by_4_0") ||
+      (evidence.rights_basis === "public_domain" && (license.license_type === "cc0" || license.license_type === "cc_by_4_0")) ||
       evidence.rights_basis === "pdm_supporting") {
     return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: ["matching_canonical_license_url_or_independent_rights_basis"] };
   }
