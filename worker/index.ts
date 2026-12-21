@@ -1134,7 +1134,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
         `SELECT r.identifier, f.filename, f.id AS file_id FROM rights_reviews r
          JOIN approved_media_files f ON f.review_id=r.id
          WHERE r.source='internet_archive' AND r.identifier IN (${placeholders})
-           AND r.review_status='approved' AND r.availability_status='free_verified' AND f.disabled_at IS NULL
+           AND r.review_status='approved' AND r.availability_status='free_verified' AND f.disabled_at IS NULL AND NOT EXISTS (SELECT 1 FROM rights_source_blocks b WHERE b.provider='internet_archive' AND b.provider_item_id=r.identifier AND b.active=1) AND f.disabled_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM rights_source_blocks b WHERE b.provider='internet_archive' AND b.provider_item_id=r.identifier AND b.active=1)
            AND (? IS NULL OR r.media_type=?)
            AND (? IS NULL OR r.external_id=? OR (r.external_id IS NULL AND r.provider IS NULL))
@@ -1487,16 +1487,27 @@ async function adminRightsReports(request:Request,env:Env):Promise<Response>{
   const previous=String(report.status);let next=previous;
   if(action==='review'){if(previous==='pending')next='under_review';}
   if(action==='disable'){
+    if(report.report_type==='counter_notice')return error('A counter-notice cannot disable a link. Review it as a request to restore the original report.',409);
     if(report.file_id)await env.DB.prepare('UPDATE approved_media_files SET disabled_at=CURRENT_TIMESTAMP WHERE id=?').bind(report.file_id).run();
     if(report.provider&&report.provider_item_id)await env.DB.prepare('INSERT INTO rights_source_blocks (report_id,provider,provider_item_id,active) VALUES (?,?,?,1) ON CONFLICT(report_id,provider,provider_item_id) DO UPDATE SET active=1').bind(id,report.provider,report.provider_item_id).run();
     if(!report.file_id&&!report.provider_item_id)return error('This report has no actionable file or provider target. Supply an exact MovieFinder download URL or supported provider URL.',409);
     next='disabled';
   }
   if(action==='restore'){
-    if(previous!=='disabled')return error('Only a disabled report can be restored.',409);
-    await env.DB.prepare('UPDATE rights_source_blocks SET active=0 WHERE report_id=?').bind(id).run();
-    if(report.file_id){const other=await env.DB.prepare("SELECT id FROM rights_reports WHERE id<>? AND file_id=? AND status='disabled' LIMIT 1").bind(id,report.file_id).first<{id:number}>();if(!other)await env.DB.prepare('UPDATE approved_media_files SET disabled_at=NULL WHERE id=?').bind(report.file_id).run();}
-    next='restored';
+    if(report.report_type==='counter_notice'){
+      const original=await env.DB.prepare("SELECT * FROM rights_reports WHERE id=? AND report_type='copyright'").bind(report.original_report_id).first<any>();
+      if(!original||original.status!=='disabled')return error('The linked original report is not currently disabled.',409);
+      await env.DB.prepare('UPDATE rights_source_blocks SET active=0 WHERE report_id=?').bind(original.id).run();
+      if(original.file_id){const other=await env.DB.prepare("SELECT id FROM rights_reports WHERE id<>? AND file_id=? AND status='disabled' LIMIT 1").bind(original.id,original.file_id).first<{id:number}>();if(!other)await env.DB.prepare('UPDATE approved_media_files SET disabled_at=NULL WHERE id=?').bind(original.file_id).run();}
+      await env.DB.prepare("UPDATE rights_reports SET status='restored',reviewer_notes=?,action_taken='counter_notice_restore',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(notes,original.id).run();
+      await env.DB.prepare("INSERT INTO rights_report_events (report_id,event_type,previous_status,new_status,reviewer,notes) VALUES (?,'counter_notice_restore','disabled','restored',?,?)").bind(original.id,reviewer,'Restored after counter-notice #'+id+': '+notes).run();
+      next='restored';
+    } else {
+      if(previous!=='disabled')return error('Only a disabled report can be restored.',409);
+      await env.DB.prepare('UPDATE rights_source_blocks SET active=0 WHERE report_id=?').bind(id).run();
+      if(report.file_id){const other=await env.DB.prepare("SELECT id FROM rights_reports WHERE id<>? AND file_id=? AND status='disabled' LIMIT 1").bind(id,report.file_id).first<{id:number}>();if(!other)await env.DB.prepare('UPDATE approved_media_files SET disabled_at=NULL WHERE id=?').bind(report.file_id).run();}
+      next='restored';
+    }
   }
   if(action==='reject')next='rejected';
   await env.DB.prepare('UPDATE rights_reports SET status=?,reviewer_notes=?,action_taken=?,updated_at=CURRENT_TIMESTAMP WHERE id=?').bind(next,notes,action,id).run();
