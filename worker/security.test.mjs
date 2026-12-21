@@ -954,3 +954,147 @@ test("public-domain registry auto-verifier rejects remasters and dubbed copies",
   assert.equal(verifyRegistryFileIdentity({ ...base, filename: "notld-remastered.mp4" }).reason_code, "derivative_or_remaster");
   assert.equal(verifyRegistryFileIdentity({ ...base, filename: "notld-dubbed.mp4" }).reason_code, "derivative_or_remaster");
 });
+
+
+test("rights-review endpoint approves a CC BY file only after exact Archive license, identity, file and HEAD checks", async () => {
+  const originalFetch = globalThis.fetch;
+  const statements = [];
+  const db = {
+    prepare(sql) {
+      let values = [];
+      const statement = {
+        sql,
+        get values() { return values; },
+        bind(...args) { values = args; return this; },
+        async run() { statements.push({ sql, values }); return { success: true, meta: { changes: 1 } }; },
+        async first() {
+          if (sql.includes("SELECT github_login FROM admin_sessions")) return { github_login: "sircozy" };
+          if (sql.includes("SELECT request_count FROM api_rate_limits")) return { request_count: 1 };
+          if (sql.includes("SELECT id FROM rights_reviews")) return { id: 77 };
+          return null;
+        },
+        async all() { return { results: [] }; },
+      };
+      return statement;
+    },
+    async batch(batch) {
+      for (const statement of batch) statements.push({ sql: statement.sql, values: statement.values });
+      return batch.map(() => ({ success: true, meta: { changes: 1 } }));
+    },
+  };
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(String(input));
+    if (url.hostname === "archive.org" && url.pathname === "/metadata/example-film") {
+      return new Response(JSON.stringify({
+        metadata: { title: "Example Film", licenseurl: "https://creativecommons.org/licenses/by/4.0/", description: "Original film" },
+        files: [{ name: "example.mp4", format: "MPEG4", size: "150000000" }],
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.hostname === "archive.org" && url.pathname === "/download/example-film/example.mp4" && init.method === "HEAD") {
+      return new Response(null, { status: 200 });
+    }
+    throw new Error("Unexpected fetch: " + url.href);
+  };
+  const evidence = {
+    title: "Example Film",
+    rights_basis: "cc_by_4_0",
+    license_url: "https://creativecommons.org/licenses/by/4.0/",
+    licensor_name: "Example Rights Holder",
+    licensor_authority_url: "https://studio.example/rights",
+    licensor_authority_verified: true,
+    creator: "Jane Creator",
+    attribution_title: "Example Film",
+    attribution_source_url: "https://archive.org/details/example-film",
+    attribution_changes: "No changes made",
+    reviewer: "reviewer",
+    rights_authority_evidence: "Official rights-holder page confirms licensing authority.",
+    file_inspection_note: "Inspected the original complete video file.",
+    identity_confirmed: true,
+    identity_evidence_url: "https://catalog.example/works/example-film",
+    reviewed_at: "2026-12-21T12:00:00.000Z",
+    rights_confirmed: true,
+    license_applies_to_file: true,
+    attribution_reviewed: true,
+    approved_file_names: ["example.mp4"],
+  };
+  try {
+    const response = await worker.fetch(new Request("https://example.test/api/v1/admin/rights-reviews", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Origin": "https://example.test",
+        "Cookie": "mf_admin_session=test-admin-session",
+      },
+      body: JSON.stringify({ source: "internet_archive", media_type: "movie", provider: "tmdb", external_id: "999", identifier: "example-film", evidence }),
+    }), {
+      DB: db,
+      GITHUB_OAUTH_CLIENT_ID: "client",
+      GITHUB_OAUTH_CLIENT_SECRET: "secret",
+      ADMIN_GITHUB_USERNAME: "sircozy",
+    });
+    const payload = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(payload.availability_status, "free_verified");
+    const fileInsert = statements.find(item => item.sql.includes("INSERT INTO approved_media_files"));
+    assert.ok(fileInsert);
+    assert.match(fileInsert.sql, /license_type, license_url, licensor_name, rights_authority_url, attribution_json, derivative_review_json, file_verified_at/);
+    assert.ok(fileInsert.values.includes("cc_by_4_0"));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("rights-review endpoint refuses a derivative or remastered file even with valid CC BY evidence", async () => {
+  const originalFetch = globalThis.fetch;
+  const db = {
+    prepare(sql) {
+      let values = [];
+      return {
+        bind(...args) { values = args; return this; },
+        async run() { return { success: true, meta: { changes: 1 } }; },
+        async first() {
+          if (sql.includes("SELECT github_login FROM admin_sessions")) return { github_login: "sircozy" };
+          if (sql.includes("SELECT request_count FROM api_rate_limits")) return { request_count: 1 };
+          return null;
+        },
+        async all() { return { results: [] }; },
+      };
+    },
+    async batch(batch) { return batch.map(() => ({ success: true, meta: { changes: 1 } })); },
+  };
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    if (url.hostname === "archive.org" && url.pathname === "/metadata/example-film") {
+      return new Response(JSON.stringify({
+        metadata: { title: "Example Film Remastered", licenseurl: "https://creativecommons.org/licenses/by/4.0/", description: "Restored remaster" },
+        files: [{ name: "example-remastered.mp4", format: "MPEG4", size: "150000000" }],
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    throw new Error("Unexpected fetch: " + url.href);
+  };
+  const evidence = {
+    title: "Example Film", rights_basis: "cc_by_4_0",
+    license_url: "https://creativecommons.org/licenses/by/4.0/",
+    licensor_name: "Example Rights Holder", licensor_authority_url: "https://studio.example/rights",
+    licensor_authority_verified: true, creator: "Jane Creator", attribution_title: "Example Film",
+    attribution_source_url: "https://archive.org/details/example-film", attribution_changes: "No changes made",
+    reviewer: "reviewer", rights_authority_evidence: "Official rights-holder page.",
+    file_inspection_note: "Inspected file.", identity_confirmed: true,
+    identity_evidence_url: "https://catalog.example/works/example-film",
+    reviewed_at: "2026-12-21T12:00:00.000Z", rights_confirmed: true,
+    license_applies_to_file: true, attribution_reviewed: true,
+    approved_file_names: ["example-remastered.mp4"],
+  };
+  try {
+    const response = await worker.fetch(new Request("https://example.test/api/v1/admin/rights-reviews", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Origin": "https://example.test", "Cookie": "mf_admin_session=test-admin-session" },
+      body: JSON.stringify({ source: "internet_archive", media_type: "movie", provider: "tmdb", external_id: "999", identifier: "example-film", evidence }),
+    }), { DB: db, GITHUB_OAUTH_CLIENT_ID: "client", GITHUB_OAUTH_CLIENT_SECRET: "secret", ADMIN_GITHUB_USERNAME: "sircozy" });
+    const payload = await response.json();
+    assert.equal(response.status, 422);
+    assert.match(payload.detail, /derivative or remaster/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
