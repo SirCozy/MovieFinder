@@ -1,4 +1,5 @@
 import { evaluateCreativeCommonsEvidence, inspectDerivativeOrRemaster, isSafeEvidenceUrl } from "./file-rights.ts";
+import { evaluateRegistryAutoReview } from "./auto-review.ts";
 import { evaluateTerritoryEligibility } from "./rights-eligibility.ts";
 interface D1Result<T = Record<string, unknown>> {
   results: T[];
@@ -993,13 +994,19 @@ export function verifyRegistryFileIdentity(input: { title: string; year: string;
   if (!isExactTitleMatch(input.title, input.candidate_title, input.year, input.candidate_year)) return { approved: false, reason_code: "title_year_mismatch" };
   return { approved: true, reason_code: null };
 }
-async function verifyArchiveFileReachability(identifier: string, filename: string): Promise<{ ok: boolean; reason_code: string | null }> {
+async function verifyArchiveFileReachability(identifier: string, filename: string, expectedSize: number | null): Promise<{ ok: boolean; reason_code: string | null; content_type?: string; content_length?: number }> {
   const url = archiveDownloadUrl(identifier, filename);
   if (!url) return { ok: false, reason_code: "unsupported_container" };
+  if (!Number.isFinite(expectedSize) || Number(expectedSize) <= 0) return { ok: false, reason_code: "file_size_unverified" };
   try {
     const response = await fetch(url, { method: "HEAD", redirect: "follow", signal: AbortSignal.timeout(4000) });
-    return response.status === 200 || response.status === 206
-      ? { ok: true, reason_code: null } : { ok: false, reason_code: "source_unavailable" };
+    if (response.status !== 200 && response.status !== 206) return { ok: false, reason_code: "source_unavailable" };
+    const contentLength = Number(response.headers.get("Content-Length") || 0);
+    if (!contentLength) return { ok: false, reason_code: "file_size_unverified" };
+    if (contentLength !== Number(expectedSize)) return { ok: false, reason_code: "file_size_mismatch" };
+    const contentType = String(response.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+    if (!(contentType.startsWith("video/") || contentType === "application/octet-stream")) return { ok: false, reason_code: "not_video_content_type" };
+    return { ok: true, reason_code: null, content_type: contentType, content_length: contentLength };
   } catch { return { ok: false, reason_code: "head_check_timeout" }; }
 }
 async function searchInternetArchiveCandidates(query: string, year: string, env: Env, mediaType: string | null = null, externalId: string | null = null, territory: string | null = null) {
@@ -1098,8 +1105,14 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
           if (normalizeTitle(item.candidate.title) !== normalizeTitle(registry.canonical_title) || candidateYear !== Number(registry.release_year) || item.candidate.yearMismatch || item.candidate.trailerCollection || !item.metadata) continue;
           // Check the best four candidate files concurrently instead of serially.
           const reachability = new Map<string, {ok:boolean;reason_code:string|null}>();
+          const blockedSource = await env.DB.prepare("SELECT id FROM rights_source_blocks WHERE provider='internet_archive' AND provider_item_id=? AND active=1 LIMIT 1")
+            .bind(item.candidate.identifier).first<{id:number}>();
+          if (blockedSource) {
+            (item as any).verification_result = { status: "manual_review", reason_code: "source_blocked" };
+            continue;
+          }
           const reachabilityResults = await Promise.all(item.files.slice(0, 4).map(async file =>
-            [file.name, await verifyArchiveFileReachability(item.candidate.identifier, file.name)] as const
+            [file.name, await verifyArchiveFileReachability(item.candidate.identifier, file.name, file.size_bytes)] as const
           ));
           for (const [filename, result] of reachabilityResults) reachability.set(filename, result);
           for (const file of item.files) {
@@ -1108,18 +1121,38 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
             const identity = verifyRegistryFileIdentity({ title: registry.canonical_title, year: String(registry.release_year), candidate_title: item.candidate.title, candidate_year: String(candidateYear), filename: file.name, size_bytes: file.size_bytes, runtime_seconds: item.runtimeSeconds });
             if (!identity.approved) { if ((item as any).verification_result?.status !== "approved") (item as any).verification_result = { status: "manual_review", reason_code: identity.reason_code }; continue; }
             const reachable = reachability.get(file.name) || { ok: false, reason_code: "verification_not_attempted" };
+            const autoReview = evaluateRegistryAutoReview({
+              territory,
+              registry: { ...registry, rights_status: "public_domain" },
+              candidate_title: item.candidate.title,
+              candidate_year: String(candidateYear),
+              archive_metadata_title: String(item.metadata?.metadata?.title || ""),
+              archive_metadata_year: String(item.metadata?.metadata?.year || ""),
+              filename: file.name,
+              size_bytes: file.size_bytes,
+              runtime_seconds: item.runtimeSeconds,
+              reachable: reachable.ok,
+              source_blocked: false,
+              rights_statement: item.license,
+              description: item.metadata?.metadata?.description || item.metadata?.description || "",
+              collection: item.candidate.collections,
+            });
             const verification = {
-              status: reachable.ok ? "approved" : "manual_review", reason_code: reachable.reason_code,
-              checks: { title_match: true, year_match: true, supported_container: true, size_bytes: file.size_bytes,
-                minimum_size_bytes: 104857600, runtime_seconds: item.runtimeSeconds, head_check: reachable.ok ? "reachable" : "failed" },
+              status: autoReview.approved ? "approved" : "manual_review",
+              reason_code: autoReview.reason_code,
+              checks: { title_match: true, archive_metadata_title_match: autoReview.approved,
+                year_match: true, supported_container: true, size_bytes: file.size_bytes,
+                minimum_size_bytes: 104857600, runtime_seconds: item.runtimeSeconds,
+                head_check: reachable.ok ? "reachable" : "failed",
+                content_length: reachable.content_length || null, content_type: reachable.content_type || null },
               registry: { provider: "tmdb", external_id: externalId, territory: registry.territory,
                 rights_status: "public_domain", legal_basis: registry.legal_basis, source_url: registry.source_url },
             };
-            if (!reachable.ok) { if ((item as any).verification_result?.status !== "approved") (item as any).verification_result = verification; continue; }
+            if (!autoReview.approved) { if ((item as any).verification_result?.status !== "approved") (item as any).verification_result = verification; continue; }
             const evidence = {
               title: registry.canonical_title, year: registry.release_year, reviewer: "MovieFinder automated verifier",
               rights_authority_evidence: registry.legal_basis, license_text: "US public-domain title eligibility; file independently verified.",
-              file_inspection_note: "Exact title/year, full-length runtime, supported video container, minimum size and HTTP HEAD availability passed.",
+              file_inspection_note: "Exact catalogue and Archive metadata title/year, full-length runtime, supported video container, minimum size, non-conflicting rights statement, exact HTTP HEAD content length and video content type passed.",
               rights_confirmed: true, license_applies_to_file: true, attribution_reviewed: true,
               reviewed_at: new Date().toISOString(), approved_file_names: [file.name], approval_mode: "auto", verification_result: verification,
             };
