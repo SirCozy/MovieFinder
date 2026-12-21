@@ -144,9 +144,9 @@ async function findWatchmodeId(mediaType: string, id: string, params: URLSearchP
 async function discoverProviders(request: Request, env: ProviderEnv, mediaType: string, id: string): Promise<Response> {
   const territory = getProviderTerritory(request);
   if (!territory) return json({ status: "territory_unknown", territory: null, providers: [], message: "Your viewing region could not be identified. Streaming availability cannot be checked right now." });
+  if (!env.WATCHMODE_API_KEY) return json({ status: "not_configured", territory, providers: [], message: "Free streaming availability is being prepared. Please check again later." });
   const enabledRegions = configuredProviderRegions(env.WATCHMODE_REGIONS);
   if (!enabledRegions.includes(territory)) return json({ status: "territory_not_enabled", territory, providers: [], message: "Free streaming availability is not enabled for this country yet." });
-  if (!env.WATCHMODE_API_KEY) return json({ status: "not_configured", territory, providers: [], message: "Free streaming availability is being prepared. Please check again later." });
   return cachedResponse(request, territory, async () => {
     try {
       const titleId = await findWatchmodeId(mediaType, id, new URL(request.url).searchParams, env.WATCHMODE_API_KEY!);
