@@ -1022,7 +1022,8 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
   if (mediaType === "movie" && externalId) {
     try {
       const registry = territory ? await env.DB.prepare("SELECT canonical_title, release_year, territory, legal_basis, source_url FROM rights_registry WHERE provider='tmdb' AND external_id=? AND territory=? AND rights_status='public_domain' LIMIT 1")
-        .bind(externalId, territory).first<{canonical_title:string;release_year:number;territory:string;legal_basis:string;source_url:string}>();
+        .bind(externalId, territory).first<{canonical_title:string;release_year:number;territory:string;legal_basis:string;source_url:string}>()
+        : null;
       if (registry) {
         for (const item of withFiles) {
           const candidateYear = Number(item.candidate.candidateYear || 0);
