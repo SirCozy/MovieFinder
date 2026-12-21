@@ -191,7 +191,7 @@ export function safeVideoFiles(files: unknown[]): Array<{name:string;format:stri
 }
 export function archiveDownloadUrl(identifier: string, filename: string): string | null {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(identifier)) return null;
-  if (!filename || filename.length > 500 || filename.startsWith("/") || filename.includes("\\") || /[\u0000-\u001f\u007f]/.test(filename)) return null;
+  if (!filename || filename.length > 500 || filename.startsWith("/") || filename.includes("\\") || /[\u0000-\u001f\u007f]/.test(filename) || !/\.(mp4|m4v|ogv|ogg|webm|mkv|mov)$/i.test(filename)) return null;
   const segments = filename.split("/");
   if (segments.some(segment => !segment || segment === "." || segment === ".." || segment.length > 180)) return null;
   return "https://archive.org/download/" + encodeURIComponent(identifier) + "/" + segments.map(encodeURIComponent).join("/");
