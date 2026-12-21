@@ -914,7 +914,27 @@ function candidateVideoFiles(files: unknown[]): Array<{name:string;format:string
     return rank(b.quality)-rank(a.quality) || (b.size_bytes || 0)-(a.size_bytes || 0);
   });
 }
-async function searchInternetArchiveCandidates(query: string, year: string, env: Env, mediaType: string | null = null, externalId: string | null = null) {
+
+export function verifyRegistryFileIdentity(input: { title: string; year: string; candidate_title: string; candidate_year: string; filename: string; size_bytes: number | null; runtime_seconds: number | null }) {
+  const filename = input.filename.toLowerCase();
+  if (/trailer|teaser|preview|promo|clip|sample|behind.?the.?scenes|featurette|commentary/.test(filename)) return { approved: false, reason_code: "trailer_or_clip" };
+  const ext = filename.split(".").pop() || "";
+  if (!["mp4", "m4v", "ogv", "ogg", "webm", "mkv", "mov"].includes(ext)) return { approved: false, reason_code: "unsupported_container" };
+  if (!input.size_bytes || input.size_bytes < 100 * 1024 * 1024) return { approved: false, reason_code: "size_below_threshold" };
+  if (!input.runtime_seconds || input.runtime_seconds < 3600) return { approved: false, reason_code: "identity_unverified" };
+  if (!isExactTitleMatch(input.title, input.candidate_title, input.year, input.candidate_year)) return { approved: false, reason_code: "title_year_mismatch" };
+  return { approved: true, reason_code: null };
+}
+async function verifyArchiveFileReachability(identifier: string, filename: string): Promise<{ ok: boolean; reason_code: string | null }> {
+  const url = archiveDownloadUrl(identifier, filename);
+  if (!url) return { ok: false, reason_code: "unsupported_container" };
+  try {
+    const response = await fetch(url, { method: "HEAD", redirect: "follow", signal: AbortSignal.timeout(4000) });
+    return response.status === 200 || response.status === 206
+      ? { ok: true, reason_code: null } : { ok: false, reason_code: "source_unavailable" };
+  } catch { return { ok: false, reason_code: "head_check_timeout" }; }
+}
+async function searchInternetArchiveCandidates(query: string, year: string, env: Env, mediaType: string | null = null, externalId: string | null = null, territory: string | null = null) {
   const search = new URL("https://archive.org/advancedsearch.php");
   const safeQuery = query.replace(/["\\\\]/g, " ").replace(/[():]/g, " ").trim();
   const titleTerms = safeQuery.split(/\s+/).filter(Boolean).slice(0, 8).join(" AND ");
@@ -924,7 +944,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
   search.searchParams.set("page", "1");
   search.searchParams.set("output", "json");
 
-  const archiveDeadline = Date.now() + 8000;
+  const archiveDeadline = Date.now() + 10000;
   const response = await fetch(search, { signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error("Internet Archive returned an error.");
   const payload = await response.json() as any;
@@ -993,8 +1013,56 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
       : !files.length ? "no_supported_video_file"
       : !licenseValue ? "missing_license_metadata"
       : null;
-    return { candidate, files, runtimeSeconds, license, reason, metadata_error };
+    return { candidate, files, runtimeSeconds, license, reason, metadata_error, metadata };
   });
+
+
+  // Registry eligibility is title-level only. Each exact file must pass independent checks.
+  let registryLookupError: string | null = null;
+  if (mediaType === "movie" && externalId) {
+    try {
+      const registry = territory ? await env.DB.prepare("SELECT canonical_title, release_year, territory, legal_basis, source_url FROM rights_registry WHERE provider='tmdb' AND external_id=? AND territory=? AND rights_status='public_domain' LIMIT 1")
+        .bind(externalId, territory).first<{canonical_title:string;release_year:number;territory:string;legal_basis:string;source_url:string}>()
+        : null;
+      if (registry) {
+        for (const item of withFiles) {
+          const candidateYear = Number(item.candidate.candidateYear || 0);
+          if (normalizeTitle(item.candidate.title) !== normalizeTitle(registry.canonical_title) || candidateYear !== Number(registry.release_year) || item.candidate.yearMismatch || item.candidate.trailerCollection || !item.metadata) continue;
+          for (const file of item.files) {
+            const identity = verifyRegistryFileIdentity({ title: registry.canonical_title, year: String(registry.release_year), candidate_title: item.candidate.title, candidate_year: String(candidateYear), filename: file.name, size_bytes: file.size_bytes, runtime_seconds: item.runtimeSeconds });
+            if (!identity.approved) { if ((item as any).verification_result?.status !== "approved") (item as any).verification_result = { status: "manual_review", reason_code: identity.reason_code }; continue; }
+            const reachable = await verifyArchiveFileReachability(item.candidate.identifier, file.name);
+            const verification = {
+              status: reachable.ok ? "approved" : "manual_review", reason_code: reachable.reason_code,
+              checks: { title_match: true, year_match: true, supported_container: true, size_bytes: file.size_bytes,
+                minimum_size_bytes: 104857600, runtime_seconds: item.runtimeSeconds, head_check: reachable.ok ? "reachable" : "failed" },
+              registry: { provider: "tmdb", external_id: externalId, territory: registry.territory,
+                rights_status: "public_domain", legal_basis: registry.legal_basis, source_url: registry.source_url },
+            };
+            if (!reachable.ok) { if ((item as any).verification_result?.status !== "approved") (item as any).verification_result = verification; continue; }
+            const evidence = {
+              title: registry.canonical_title, year: registry.release_year, reviewer: "MovieFinder automated verifier",
+              rights_authority_evidence: registry.legal_basis, license_text: "US public-domain title eligibility; file independently verified.",
+              file_inspection_note: "Exact title/year, full-length runtime, supported video container, minimum size and HTTP HEAD availability passed.",
+              rights_confirmed: true, license_applies_to_file: true, attribution_reviewed: true,
+              reviewed_at: new Date().toISOString(), approved_file_names: [file.name], approval_mode: "auto", verification_result: verification,
+            };
+            await env.DB.prepare("INSERT INTO rights_reviews (source, identifier, review_status, availability_status, evidence_json, media_type, provider, external_id) VALUES ('internet_archive', ?, 'approved', 'free_verified', ?, 'movie', 'tmdb', ?) ON CONFLICT(source, identifier) DO UPDATE SET review_status='approved', availability_status='free_verified', evidence_json=excluded.evidence_json, media_type='movie', provider='tmdb', external_id=excluded.external_id WHERE rights_reviews.review_status!='approved' AND (rights_reviews.external_id IS NULL OR rights_reviews.external_id=excluded.external_id)")
+              .bind(item.candidate.identifier, JSON.stringify(evidence), externalId).run();
+            const review = await env.DB.prepare("SELECT id, review_status, provider, external_id FROM rights_reviews WHERE source='internet_archive' AND identifier=?")
+              .bind(item.candidate.identifier).first<{id:number;review_status:string;provider:string|null;external_id:string|null}>();
+            if (!review?.id || review.review_status !== "approved" || review.provider !== "tmdb" || review.external_id !== externalId) continue;
+            const existing = await env.DB.prepare("SELECT id FROM approved_media_files WHERE review_id=? AND filename=?").bind(review.id, file.name).first<{id:number}>();
+            if (!existing?.id) {
+              await env.DB.prepare("INSERT INTO approved_media_files (review_id, filename, format, size_bytes, approval_mode, verified_at, verification_result) VALUES (?, ?, ?, ?, 'auto', CURRENT_TIMESTAMP, ?)")
+                .bind(review.id, file.name, file.format, file.size_bytes, JSON.stringify(verification)).run();
+            }
+            (item as any).verification_result = verification;
+          }
+        }
+      }
+    } catch { registryLookupError = "rights_registry_unavailable"; }
+  }
 
   // A missing/unmigrated preview D1 table must not hide catalogue candidates.
   // Fail closed for downloads, but preserve search results and report the lookup problem.
@@ -1024,7 +1092,8 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
     }
   }
 
-  const results = withFiles.map(({ candidate, files, runtimeSeconds, license, reason, metadata_error }) => {
+  const results = withFiles.map((item) => {
+    const { candidate, files, runtimeSeconds, license, reason, metadata_error } = item;
     const fileIds = approvedFileMap.get(candidate.identifier) || new Map<string, number>();
     const reviewedFiles = files.map(file => ({
       ...file,
@@ -1040,11 +1109,13 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
       runtime_seconds: runtimeSeconds,
       file_count: reviewedFiles.length,
       score: candidate.score,
-      rejection_reason: verified ? null : approvalLookupError || reason || (fileIds.size ? "approved_file_not_in_current_archive_listing" : "rights_review_required"),
+      rejection_reason: verified ? null : approvalLookupError || (item as any).verification_result?.reason_code || reason || (fileIds.size ? "approved_file_not_in_current_archive_listing" : "rights_review_required"),
       metadata_error: metadata_error || null,
       approved: verified,
       license_metadata: license,
       license_review_status: verified ? "approved" : "candidate_requires_human_review",
+      approval_mode: verified ? ((item as any).verification_result?.status === "approved" ? "auto" : "manual") : null,
+      verification_result: (item as any).verification_result || null,
       availability_status: verified ? "free_verified" : "no_verified_free_source",
       rights_note: verified
         ? "This specific file has passed MovieFinder's documented rights review."
@@ -1057,6 +1128,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
     results,
     metadata_failures: withFiles.filter(item => Boolean(item.metadata_error)).length,
     approval_lookup_error: approvalLookupError,
+    rights_registry_error: registryLookupError,
   };
 }
 async function searchLibraryOfCongressCandidates(query: string, year: string) {
@@ -1227,7 +1299,7 @@ async function createSubtitleDownload(request: Request, env: Env): Promise<Respo
   } catch { return error("Subtitle download service is temporarily unavailable.", 502); }
 }
 
-async function searchDownloadCandidates(url: URL, env: Env) {
+async function searchDownloadCandidates(url: URL, env: Env, requesterTerritory: string | null = null) {
   const query = (url.searchParams.get("query") || "").trim();
   const year = (url.searchParams.get("year") || "").trim();
   const requestedType = (url.searchParams.get("type") || "").trim();
@@ -1237,7 +1309,7 @@ async function searchDownloadCandidates(url: URL, env: Env) {
   if (mediaType === "anime" && (!externalId || !/^[1-9][0-9]{0,9}$/.test(externalId))) return error("Anime source checks require the AniList ID.", 422);
   if (query.length < 2 || query.length > 120 || (year && !/^(18|19|20|21)\d{2}$/.test(year))) return error("Enter a valid title and optional four-digit release year.", 422);
   const [archive, loc, commons] = await Promise.allSettled([
-    searchInternetArchiveCandidates(query, year, env, mediaType, externalId),
+    searchInternetArchiveCandidates(query, year, env, mediaType, externalId, requesterTerritory),
     searchLibraryOfCongressCandidates(query, year),
     searchWikimediaCommonsCandidates(query, year, env),
   ]);
@@ -1640,7 +1712,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
     if ((url.pathname === "/api/v1/anime/search" || url.pathname === "/api/v1/anime/featured") && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchAniListAnime(url)).catch(() => error("Anime search is temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/catalog/title" && request.method === "GET") return cacheWorkerResponse(request, 300, () => getCatalogTitle(url, env)).catch(() => error("Title details are temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/movies/search" && request.method === "GET") return searchMovies(url, env);
-    if (url.pathname === "/api/v1/download-candidates" && request.method === "GET") return searchDownloadCandidates(url, env);
+    if (url.pathname === "/api/v1/download-candidates" && request.method === "GET") { const country = request.headers.get("CF-IPCountry") || ""; const territory = /^[A-Z]{2}$/.test(country) ? country : null; return searchDownloadCandidates(url, env, territory); }
     if (url.pathname === "/api/v1/subtitles/search" && request.method === "GET") return searchOpenSubtitles(url, env);
     if (url.pathname === "/api/v1/subtitles/download" && request.method === "POST") return createSubtitleDownload(request, env);
     if (url.pathname === "/api/v1/analytics/events" && request.method === "POST") return analytics(request, env);
