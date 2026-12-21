@@ -1067,10 +1067,10 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
 
   let territoryRule: {territory:string;work_category:string;term_years:number;counting_basis:string;legal_basis:string;source_url:string} | null = null;
   let territoryRuleError: string | null = null;
-  if (territory && mediaType === "movie") {
+  if (territory && mediaType && ["movie", "tv", "anime"].includes(mediaType)) {
     try {
       territoryRule = await env.DB.prepare("SELECT territory, work_category, term_years, counting_basis, legal_basis, source_url FROM rights_eligibility_rules WHERE territory=? AND work_category='audiovisual' LIMIT 1")
-        .bind(territory).first<typeof territoryRule extends infer T ? Exclude<T, null> : never>();
+        .bind(territory).first<{territory:string;work_category:string;term_years:number;counting_basis:string;legal_basis:string;source_url:string}>();
     } catch {
       territoryRuleError = "territory_eligibility_rule_unavailable";
     }
