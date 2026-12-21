@@ -732,25 +732,26 @@ test("Archive metadata failures are visible as partial results instead of a fals
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("public-domain registry file verifier accepts only an exact full-length supported file", () => {
+test("public-domain registry file verifier accepts Archive short filenames when record identity matches", () => {
   const valid = verifyRegistryFileIdentity({
     title: "Night of the Living Dead", year: "1968",
-    filename: "Night of the Living Dead (1968).mp4",
-    size_bytes: 850 * 1024 * 1024, runtime_seconds: 96 * 60,
+    candidate_title: "Night of the Living Dead", candidate_year: "1968",
+    filename: "notld.ogv",
+    size_bytes: 419 * 1024 * 1024, runtime_seconds: 96 * 60,
   });
   assert.deepEqual(valid, { approved: true, reason_code: null });
 });
 
-test("public-domain registry file verifier rejects trailers, remakes and unrelated uploads", () => {
-  const base = { title: "Night of the Living Dead", year: "1968", size_bytes: 850 * 1024 * 1024, runtime_seconds: 96 * 60 };
+test("public-domain registry file verifier rejects trailers, remakes and unrelated Archive records", () => {
+  const base = { title: "Night of the Living Dead", year: "1968", candidate_title: "Night of the Living Dead", candidate_year: "1968", size_bytes: 850 * 1024 * 1024, runtime_seconds: 96 * 60 };
   assert.equal(verifyRegistryFileIdentity({ ...base, filename: "Night of the Living Dead 1968 Trailer.mp4" }).reason_code, "trailer_or_clip");
-  assert.equal(verifyRegistryFileIdentity({ ...base, filename: "Night of the Living Dead 1990.mp4" }).reason_code, "title_year_mismatch");
-  assert.equal(verifyRegistryFileIdentity({ ...base, filename: "Unrelated Movie 1968.mp4" }).reason_code, "title_year_mismatch");
+  assert.equal(verifyRegistryFileIdentity({ ...base, candidate_title: "Night of the Living Dead", candidate_year: "1990", filename: "notld-remake.mp4" }).reason_code, "title_year_mismatch");
+  assert.equal(verifyRegistryFileIdentity({ ...base, candidate_title: "Unrelated Movie", filename: "notld.mp4" }).reason_code, "title_year_mismatch");
 });
 
 test("public-domain registry file verifier rejects undersized, unsupported and unverified files", () => {
-  const base = { title: "Night of the Living Dead", year: "1968", filename: "Night of the Living Dead 1968.mp4", runtime_seconds: 96 * 60 };
+  const base = { title: "Night of the Living Dead", year: "1968", candidate_title: "Night of the Living Dead", candidate_year: "1968", filename: "notld.mp4", runtime_seconds: 96 * 60 };
   assert.equal(verifyRegistryFileIdentity({ ...base, size_bytes: 2 * 1024 * 1024 }).reason_code, "size_below_threshold");
-  assert.equal(verifyRegistryFileIdentity({ ...base, filename: "Night of the Living Dead 1968.exe", size_bytes: 850 * 1024 * 1024 }).reason_code, "unsupported_container");
+  assert.equal(verifyRegistryFileIdentity({ ...base, filename: "notld.exe", size_bytes: 850 * 1024 * 1024 }).reason_code, "unsupported_container");
   assert.equal(verifyRegistryFileIdentity({ ...base, size_bytes: 850 * 1024 * 1024, runtime_seconds: 30 }).reason_code, "identity_unverified");
 });
