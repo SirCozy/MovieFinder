@@ -1,3 +1,4 @@
+import { classifyCreativeCommonsUrl, evaluateCreativeCommonsEvidence, inspectDerivativeOrRemaster } from "./file-rights.ts";
 import { evaluateTerritoryEligibility } from "./rights-eligibility.ts";
 interface D1Result<T = Record<string, unknown>> {
   results: T[];
@@ -201,17 +202,45 @@ export function evaluateRights(evidence: Record<string, unknown>) {
   if (evidence.rejected === true) {
     return { availability_status: "no_verified_free_source", license_review_status: "rejected", missing_evidence: [] as string[] };
   }
-  const required = ["reviewer", "rights_authority_evidence", "license_text", "file_inspection_note"];
+  const license = evaluateCreativeCommonsEvidence(evidence);
+  const licenseText = String(evidence.license_text || "").toLowerCase();
+  const claimsCreativeCommons = /creativecommons\.org|\bcc0\b|\bcc by\b|creative commons/.test(licenseText);
+  const pdmOnly = license.status === "supporting_hint" ||
+    (!evidence.license_url && /public domain mark|creativecommons\.org\/publicdomain\/mark/i.test(licenseText));
+  if (license.status === "unsupported_license" || claimsCreativeCommons && license.status === "not_a_cc_license") {
+    return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: ["canonical_supported_license_url"] };
+  }
+  if (pdmOnly && evidence.rights_basis !== "public_domain") {
+    return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: ["independent_public_domain_or_rightsholder_basis"], license_type: "public_domain_mark_supporting" };
+  }
+  if (license.status === "evidence_required") {
+    return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: license.missing_evidence, license_type: license.license_type };
+  }
+  const required = ["reviewer", "rights_authority_evidence", "file_inspection_note"];
+  if (license.status === "not_a_cc_license") required.push("license_text");
+  if (license.status === "not_a_cc_license" || license.license_type === "cc_by_4_0") {
+    // CC BY requires attribution review; CC0 does not impose an attribution condition.
+    if (license.status === "not_a_cc_license") required.push("attribution_reviewed");
+  }
   const missing = required.filter(key => !String(evidence[key] || "").trim());
   const reviewedAt = String(evidence.reviewed_at || "").trim();
   if (!reviewedAt || Number.isNaN(Date.parse(reviewedAt))) missing.push("valid_reviewed_at");
-  for (const key of ["rights_confirmed", "license_applies_to_file", "attribution_reviewed"]) {
+  for (const key of ["rights_confirmed", "license_applies_to_file"]) {
     if (evidence[key] !== true) missing.push(key);
   }
+  if (license.status === "not_a_cc_license" && evidence.attribution_reviewed !== true) missing.push("attribution_reviewed");
+  if (license.status === "verified_candidate" && license.license_type === "cc_by_4_0" && evidence.attribution_reviewed !== true) missing.push("attribution_reviewed");
   if (missing.length) {
-    return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: missing };
+    return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: Array.from(new Set(missing)), license_type: license.license_type || (pdmOnly ? "public_domain_mark_supporting" : "manual_rights_basis") };
   }
-  return { availability_status: "free_verified", license_review_status: "approved", missing_evidence: [] as string[] };
+  return {
+    availability_status: "free_verified",
+    license_review_status: "approved",
+    missing_evidence: [] as string[],
+    license_type: license.license_type || (pdmOnly ? "public_domain_with_pdm_hint" : "manual_rights_basis"),
+    license_url: license.license_url,
+    attribution: license.attribution,
+  };
 }
 
 
@@ -918,7 +947,8 @@ function candidateVideoFiles(files: unknown[]): Array<{name:string;format:string
 
 export function verifyRegistryFileIdentity(input: { title: string; year: string; candidate_title: string; candidate_year: string; filename: string; size_bytes: number | null; runtime_seconds: number | null }) {
   const filename = input.filename.toLowerCase();
-  if (/trailer|teaser|preview|promo|clip|sample|behind.?the.?scenes|featurette|commentary/.test(filename)) return { approved: false, reason_code: "trailer_or_clip" };
+  const derivative = inspectDerivativeOrRemaster({ filename: input.filename, title: input.candidate_title });
+  if (derivative.flagged) return { approved: false, reason_code: derivative.reason_code };
   const ext = filename.split(".").pop() || "";
   if (!["mp4", "m4v", "ogv", "ogg", "webm", "mkv", "mov"].includes(ext)) return { approved: false, reason_code: "unsupported_container" };
   if (!input.size_bytes || input.size_bytes < 100 * 1024 * 1024) return { approved: false, reason_code: "size_below_threshold" };
