@@ -61,7 +61,12 @@ export default function AnimeExplorer({onBack}:{onBack:()=>void}) {
     const controller=new AbortController();
     fetch(`${API_BASE}/api/v1/anime/verified`,{signal:controller.signal})
       .then(async response=>{const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail||'Could not load verified anime.');return data;})
-      .then(data=>setVerifiedAnime(Array.isArray(data.results)?Array.from(new Map(data.results.map((item:Anime)=>[item.id,item])).values()):[]))
+      .then(data=>{
+        const results:Anime[]=Array.isArray(data.results)?data.results as Anime[]:[];
+        const unique=new Map<string,Anime>();
+        for(const item of results)unique.set(item.id,item);
+        setVerifiedAnime(Array.from(unique.values()));
+      })
       .catch(()=>{if(!controller.signal.aborted){setVerifiedAnime([]);setVerifiedError('Verified anime is temporarily unavailable. Try again later.');}})
       .finally(()=>{if(!controller.signal.aborted)setVerifiedLoading(false);});
     return ()=>controller.abort();
