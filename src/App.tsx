@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { trackEvent } from './analytics';
+import AnimeExplorer from './AnimeExplorer';
 import { Bookmark, Check, Clapperboard, Download, Film, Heart, Languages, Menu, Play, Search, Subtitles, X } from 'lucide-react';
 
 type Movie = {
@@ -222,7 +223,7 @@ export default function App() {
     setSaved(items => removing ? items.filter(item => item.id !== movie.id) : [movie, ...items]);
   };
   const visible = tab === 'My watchlist' ? saved.filter(m => !query.trim() || m.title.toLowerCase().includes(query.trim().toLowerCase())) : results;
-  const tabs = ['Discover', 'My watchlist'];
+  const tabs = ['Discover', 'Anime', 'My watchlist'];
   const downloadGuide = <ol className="download-guide-steps">
     <li>On the source page, scroll past the video player and movie details to <b>Download Options</b>.</li>
     <li>If the options are hidden, tap <b>SHOW ALL</b>.</li>
@@ -230,6 +231,8 @@ export default function App() {
     <li>If the video starts playing instead, go back and press and hold the MPEG4 link, then choose <b>Download link</b>. You can also try the video player's ⋮ menu and choose <b>Download</b>.</li>
     <li>Wait for the download to finish, then open it from your phone's Downloads folder with a video player such as VLC.</li>
   </ol>;
+
+  if (tab === 'Anime') return <AnimeExplorer onBack={() => setTab('Discover')} />;
 
   return <div className="app">
     <header><a className="brand" href="#top"><span className="mark"><Clapperboard size={20}/></span>movie<span>finder</span></a><nav>{tabs.map(t => <button className={tab === t ? 'active' : ''} key={t} onClick={() => setTab(t)}>{t}</button>)}</nav><button className="menu" onClick={() => setMenu(!menu)}><Menu/></button><button className="watch" onClick={() => setTab('My watchlist')}><Bookmark size={17}/> {saved.length}</button></header>
