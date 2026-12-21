@@ -55,4 +55,4 @@ jobs:
         with:
           node-version: "22.19.0"
       - name: Run Worker security tests
-        run: node --experimental-strip-types --test worker/security.test.mjs
+        run: node --experimental-strip-types --test worker/*.test.mjs
