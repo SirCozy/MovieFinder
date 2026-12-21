@@ -1468,7 +1468,7 @@ async function submitRightsReport(request: Request, env: Env): Promise<Response>
   if(sourceUrl){const parsed=new URL(sourceUrl),host=parsed.hostname.toLowerCase();
     if(host==='archive.org'||host==='www.archive.org'){const parts=parsed.pathname.split('/').filter(Boolean),identifier=parts[1]||'';if((parts[0]==='details'||parts[0]==='download')&&/^[A-Za-z0-9._-]{1,200}$/.test(identifier)){provider='internet_archive';providerItemId=identifier;if(!fileId)targetType='external_source';}}
     else if(host==='commons.wikimedia.org'){const parts=parsed.pathname.split('/').filter(Boolean),fileTitle=decodeURIComponent(parts.slice(1).join('/'));if(parts[0]==='wiki'&&/^File:[^?#]{1,200}$/i.test(fileTitle)){provider='wikimedia_commons';providerItemId=fileTitle;if(!fileId)targetType='external_source';}}
-    else if(host==='loc.gov'||host==='www.loc.gov'){provider='library_of_congress';providerItemId=host+parsed.pathname.replace(/\/$/,'');if(!fileId)targetType='external_source';}
+    else if(host==='loc.gov'||host==='www.loc.gov'){provider='library_of_congress';providerItemId='www.loc.gov'+parsed.pathname.replace(/\/$/,'');if(!fileId)targetType='external_source';}
   }
   if(!fileId&&!providerItemId)return error('Provide an exact MovieFinder download URL or a supported Internet Archive / Wikimedia Commons source URL so the reported link can be identified.',422);
   if(reportType==='counter_notice'&&(Number(originalTarget.file_id||0)!==Number(fileId||0)||(originalTarget.provider||null)!==provider||(originalTarget.provider_item_id||null)!==providerItemId))return error('The counter-notice target must match the original report exactly.',422);
