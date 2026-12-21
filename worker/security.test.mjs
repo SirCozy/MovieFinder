@@ -441,7 +441,7 @@ test("Library of Congress film API returns candidates and sends identifiable JSO
     if (url.hostname === "archive.org") return new Response(JSON.stringify({ response: { docs: [] } }), { status: 200 });
     if (url.hostname === "commons.wikimedia.org") return new Response(JSON.stringify({ query: { pages: [] } }), { status: 200 });
     if (url.hostname === "www.loc.gov") {
-      assert.equal(url.pathname, "/film-and-videos/");
+      assert.equal(url.pathname, "/search/");
       assert.equal(url.searchParams.get("fo"), "json");
       assert.equal(url.searchParams.get("at"), "results");
       const headers = new Headers(init.headers);
