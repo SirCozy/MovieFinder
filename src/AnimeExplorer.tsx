@@ -81,7 +81,7 @@ export default function AnimeExplorer({onBack}:{onBack:()=>void}) {
   const checkSources=async(anime:Anime)=>{
     setChecking(true);setCandidateError('');setCandidates([]);setSourceChecked(false);
     try{
-      const params=new URLSearchParams({query:anime.title,...(anime.release_date?{year:anime.release_date.slice(0,4)}:{})});
+      const params=new URLSearchParams({query:anime.title,type:"anime",external_id:anime.id.replace(/^anilist-/,""),...(anime.release_date?{year:anime.release_date.slice(0,4)}:{})});
       const response=await fetch(`${API_BASE}/api/v1/download-candidates?${params}`);
       const data=await response.json().catch(()=>({}));
       if(!response.ok)throw new Error(data.detail||'Could not check free sources.');
