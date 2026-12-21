@@ -1503,7 +1503,7 @@ async function discoverHome(env:Env):Promise<Response> {
     fetchDiscoverTMDB('discover/tv',env,'tv'),
     fetchDiscoverPopular(env),
     searchAniListAnime(animeUrl).then(async response=>{if(!response.ok)throw new Error('AniList unavailable');const data=await response.json() as any;return Array.isArray(data.results)?data.results:[];}),
-    env.DB.prepare("SELECT r.id AS review_id, r.source, r.identifier, r.media_type, r.provider, r.external_id, r.episode_label, r.evidence_json, r.created_at, f.id AS file_id, f.filename, f.format, f.size_bytes, f.episode_label AS file_episode_label FROM rights_reviews r JOIN approved_media_files f ON f.review_id=r.id WHERE r.review_status='approved' AND r.availability_status='free_verified' ORDER BY r.created_at DESC LIMIT 120").all<any>(),
+    env.DB.prepare("SELECT r.id AS review_id, r.source, r.identifier, r.media_type, r.provider, r.external_id, r.episode_label, r.evidence_json, r.created_at, f.id AS file_id, f.filename, f.format, f.size_bytes, f.episode_label AS file_episode_label FROM rights_reviews r JOIN approved_media_files f ON f.review_id=r.id WHERE r.source='internet_archive' AND r.review_status='approved' AND r.availability_status='free_verified' ORDER BY r.created_at DESC LIMIT 120").all<any>(),
   ]);
   const verifiedMovies: Array<DiscoverTitle & {added_at:string}> = [];
   const verifiedAnime: Array<DiscoverTitle & {added_at:string;files:any[];anilist_id:number}> = [];
