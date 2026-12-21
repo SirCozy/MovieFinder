@@ -34,7 +34,8 @@ export default function AnimeExplorer({onBack}:{onBack:()=>void}) {
   const [sourceChecked,setSourceChecked]=useState(false);
   const [verifiedAnime,setVerifiedAnime]=useState<Anime[]>([]);
   const [verifiedFiles,setVerifiedFiles]=useState<VerifiedFile[]>([]);
-  const [verifiedLoading,setVerifiedLoading]=useState(true);\n  const [verifiedError,setVerifiedError]=useState('');
+  const [verifiedLoading,setVerifiedLoading]=useState(true);
+  const [verifiedError,setVerifiedError]=useState('');
   const [saved,setSaved]=useState<string[]>(()=>{try{return JSON.parse(localStorage.getItem('moviefinder-anime-watchlist')||'[]')}catch{return []}});
   useEffect(()=>{try{localStorage.setItem('moviefinder-anime-watchlist',JSON.stringify(saved))}catch{}},[saved]);
   useEffect(()=>{
