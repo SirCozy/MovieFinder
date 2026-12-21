@@ -13,6 +13,7 @@ import worker, {
   isLicenseCandidateForTest,
   evaluateRights,
   verifyRegistryFileIdentity,
+  rankCatalogResults,
   markDonationVerified,
 } from "./index.ts";
 
@@ -109,6 +110,17 @@ test("public feedback rejects invalid categories, short messages and malformed e
     );
     assert.equal(response.status, 422);
   }
+});
+
+test("catalog search ranks title-prefix matches first and removes duplicate title/year entries", () => {
+  const results = rankCatalogResults([
+    { id: 1, title: "Fright Night of the Living Dead", release_date: "1986-01-01" },
+    { id: 2, title: "Night of the Living Dead", release_date: "1968-10-01" },
+    { id: 3, title: "Night of the Living Dead", release_date: "1990-10-19" },
+    { id: 4, title: "Night of the Living Dead", release_date: "1968-10-01" },
+    { id: 5, title: "Night of the Living Deb", release_date: "2015-01-01" },
+  ], "Night of the living de");
+  assert.deepEqual(results.map(item => item.id), [2, 3, 5, 1]);
 });
 
 test("Cinemeta metadata mapping keeps IMDb identity, artwork and title-specific details", () => {
@@ -429,7 +441,7 @@ test("Library of Congress film API returns candidates and sends identifiable JSO
     if (url.hostname === "archive.org") return new Response(JSON.stringify({ response: { docs: [] } }), { status: 200 });
     if (url.hostname === "commons.wikimedia.org") return new Response(JSON.stringify({ query: { pages: [] } }), { status: 200 });
     if (url.hostname === "www.loc.gov") {
-      assert.equal(url.pathname, "/film-and-videos/");
+      assert.equal(url.pathname, "/search/");
       assert.equal(url.searchParams.get("fo"), "json");
       assert.equal(url.searchParams.get("at"), "results");
       const headers = new Headers(init.headers);

@@ -117,6 +117,29 @@ export function normalizeTitle(value: unknown): string {
     .replace(/\s+/g, " ");
 }
 
+export function rankCatalogResults(results: any[], query: string, requestedYear = "") {
+  const wanted = normalizeTitle(query);
+  const seen = new Set<string>();
+  const ranked = results.flatMap((item: any, index: number) => {
+    const title = String(item?.title || item?.name || "").trim();
+    if (!title) return [];
+    const normalized = normalizeTitle(title);
+    const date = String(item?.release_date || item?.first_air_date || "");
+    const year = date.match(/(?:18|19|20|21)\d{2}/)?.[0] || "unknown";
+    const key = `${normalized}|${year}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
+    const titleScore = normalized === wanted ? 0
+      : normalized.startsWith(wanted) ? 1
+      : normalized.includes(wanted) ? 2
+      : wanted.split(" ").filter(Boolean).every(word => normalized.includes(word)) ? 3 : 4;
+    const yearScore = requestedYear && year === requestedYear ? 0 : 1;
+    return [{ item, index, titleScore, yearScore }];
+  });
+  ranked.sort((a, b) => a.titleScore - b.titleScore || a.yearScore - b.yearScore || a.index - b.index);
+  return ranked.map(entry => entry.item);
+}
+
 export function mapCinemetaMeta(meta: any, type: "movie" | "tv") {
   const imdbId = String(meta?.imdb_id || meta?.id || "");
   const title = String(meta?.name || meta?.title || "").trim();
@@ -581,7 +604,7 @@ async function searchTMDBCatalog(query: string, type: "movie" | "tv", env: Env, 
       media_type: type,
     };
   }).filter((item: any) => item.title !== "Untitled");
-  return json({ provider: "tmdb", media_type: type, page: payload.page || 1, total_results: payload.total_results || 0, total_pages: payload.total_pages || 0, results });
+  return json({ provider: "tmdb", media_type: type, page: payload.page || 1, total_results: payload.total_results || 0, total_pages: payload.total_pages || 0, results: rankCatalogResults(results, cleanQuery || query, requestedYear) });
 }
 
 async function getCatalogTitle(url: URL, env: Env): Promise<Response> {
@@ -1073,12 +1096,18 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
         for (const item of withFiles) {
           const candidateYear = Number(item.candidate.candidateYear || 0);
           if (normalizeTitle(item.candidate.title) !== normalizeTitle(registry.canonical_title) || candidateYear !== Number(registry.release_year) || item.candidate.yearMismatch || item.candidate.trailerCollection || !item.metadata) continue;
+          // Check the best four candidate files concurrently instead of serially.
+          const reachability = new Map<string, {ok:boolean;reason_code:string|null}>();
+          const reachabilityResults = await Promise.all(item.files.slice(0, 4).map(async file =>
+            [file.name, await verifyArchiveFileReachability(item.candidate.identifier, file.name)] as const
+          ));
+          for (const [filename, result] of reachabilityResults) reachability.set(filename, result);
           for (const file of item.files) {
             const derivative = inspectDerivativeOrRemaster({ filename: file.name, title: item.candidate.title, description: item.metadata?.description, collection: item.candidate.collections });
             if (derivative.flagged) { if ((item as any).verification_result?.status !== "approved") (item as any).verification_result = { status: "manual_review", reason_code: derivative.reason_code }; continue; }
             const identity = verifyRegistryFileIdentity({ title: registry.canonical_title, year: String(registry.release_year), candidate_title: item.candidate.title, candidate_year: String(candidateYear), filename: file.name, size_bytes: file.size_bytes, runtime_seconds: item.runtimeSeconds });
             if (!identity.approved) { if ((item as any).verification_result?.status !== "approved") (item as any).verification_result = { status: "manual_review", reason_code: identity.reason_code }; continue; }
-            const reachable = await verifyArchiveFileReachability(item.candidate.identifier, file.name);
+            const reachable = reachability.get(file.name) || { ok: false, reason_code: "verification_not_attempted" };
             const verification = {
               status: reachable.ok ? "approved" : "manual_review", reason_code: reachable.reason_code,
               checks: { title_match: true, year_match: true, supported_container: true, size_bytes: file.size_bytes,
@@ -1204,7 +1233,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
   };
 }
 async function searchLibraryOfCongressCandidates(query: string, year: string) {
-  const search = new URL("https://www.loc.gov/film-and-videos/");
+  const search = new URL("https://www.loc.gov/search/");
   search.searchParams.set("q", query);
   search.searchParams.set("fo", "json");
   search.searchParams.set("c", "20");
@@ -1214,7 +1243,7 @@ async function searchLibraryOfCongressCandidates(query: string, year: string) {
       Accept: "application/json",
       "User-Agent": "MovieFinder/1.0 (+https://moviefinder.twistytiger247.workers.dev; film catalogue discovery)",
     },
-    signal: AbortSignal.timeout(7000),
+    signal: AbortSignal.timeout(6000),
   });
   if (!response.ok) throw new Error(`Library of Congress HTTP ${response.status}.`);
   const payload = await response.json() as any;
@@ -1240,13 +1269,14 @@ async function searchWikimediaCommonsCandidates(query: string, year: string, env
   search.searchParams.set("generator", "search");
   search.searchParams.set("gsrsearch", `"${query}" filemime:video`);
   search.searchParams.set("gsrnamespace", "6");
-  search.searchParams.set("gsrlimit", "20");
+  search.searchParams.set("gsrlimit", "12");
   search.searchParams.set("prop", "imageinfo");
   search.searchParams.set("iiprop", "url|size|mime|extmetadata");
   search.searchParams.set("format", "json");
   search.searchParams.set("formatversion", "2");
   const response = await fetch(search, {
     headers: { Accept: "application/json", "User-Agent": "MovieFinder/0.1 (free media discovery; contact via project repository)" },
+    signal: AbortSignal.timeout(6000),
   });
   if (!response.ok) throw new Error("Wikimedia Commons returned an error.");
   const payload = await response.json() as any;
@@ -1941,3 +1971,4 @@ export default {
     return response;
   },
 };
+
