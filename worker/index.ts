@@ -1552,20 +1552,20 @@ async function rightsReviews(request: Request, env: Env) {
       const safeFiles = safeVideoFiles(metadataPayload?.files || []);
       const ccLicense = evaluateCreativeCommonsEvidence(evidence);
       if (ccLicense.status === "verified_candidate" && !String(archiveMetadata.licenseurl || archiveMetadata.rights || "").includes(ccLicense.license_url || "")) {
-        return error("The Internet Archive record does not carry the same canonical CC license URL. Keep this review pending until the file-level license can be verified.", 422);
+        return json({ detail: "The Internet Archive record does not carry the same canonical CC license URL. Keep this review pending until the file-level license can be verified.", reason_code: "license_metadata_mismatch" }, 422);
       }
       for (const filename of filenames) {
         const found = safeFiles.find(file => file.name === filename);
         if (!found) return error('An approved filename was not found as a supported public video file in this Archive item.', 422);
         const raw = (Array.isArray(metadataPayload?.files) ? metadataPayload.files : []).find((file:any) => file && file.name === filename) || {};
         const derivative = inspectDerivativeOrRemaster({ filename, title: archiveMetadata.title, description: archiveMetadata.description, collection: archiveMetadata.collection || archiveMetadata.subject });
-        if (derivative.flagged) return error("This file is flagged as a trailer, clip, derivative or remaster (" + derivative.reason_code + "). It cannot be approved through this flow.", 422);
+        if (derivative.flagged) return json({ detail: "This file is flagged as a trailer, clip, derivative or remaster (" + derivative.reason_code + "). It cannot be approved through this flow.", reason_code: derivative.reason_code }, 422);
         const minimumSize = mediaType === "movie" ? 100 * 1024 * 1024 : 5 * 1024 * 1024;
-        if (!found.size_bytes || found.size_bytes < minimumSize) return error("The selected file is below MovieFinder's minimum size threshold for this media type.", 422);
+        if (!found.size_bytes || found.size_bytes < minimumSize) return json({ detail: "The selected file is below MovieFinder's minimum size threshold for this media type.", reason_code: "size_below_threshold" }, 422);
         const downloadUrl = archiveDownloadUrl(identifier, filename);
         if (!downloadUrl) return error("The selected Archive file path is invalid.", 422);
         const head = await fetch(downloadUrl, { method: "HEAD", signal: AbortSignal.timeout(4000) });
-        if (head.status !== 200 && head.status !== 206) return error("The selected Archive file did not pass the availability check. No approval was saved.", 422);
+        if (head.status !== 200 && head.status !== 206) return json({ detail: "The selected Archive file did not pass the availability check. No approval was saved.", reason_code: "source_unavailable" }, 422);
         archiveFiles.set(filename, {
           format:found.format, size_bytes:found.size_bytes,
           checksum:typeof raw.md5 === 'string' ? raw.md5 : typeof raw.sha1 === 'string' ? raw.sha1 : null,
