@@ -1,4 +1,4 @@
-import { classifyCreativeCommonsUrl, evaluateCreativeCommonsEvidence, inspectDerivativeOrRemaster } from "./file-rights.ts";
+import { evaluateCreativeCommonsEvidence, inspectDerivativeOrRemaster } from "./file-rights.ts";
 import { evaluateTerritoryEligibility } from "./rights-eligibility.ts";
 interface D1Result<T = Record<string, unknown>> {
   results: T[];
@@ -205,6 +205,11 @@ export function evaluateRights(evidence: Record<string, unknown>) {
   const license = evaluateCreativeCommonsEvidence(evidence);
   const licenseText = String(evidence.license_text || "").toLowerCase();
   const claimsCreativeCommons = /creativecommons\.org|\bcc0\b|\bcc by\b|creative commons/.test(licenseText);
+  if ((evidence.rights_basis === "cc0" && license.license_type !== "cc0") ||
+      (evidence.rights_basis === "cc_by_4_0" && license.license_type !== "cc_by_4_0") ||
+      evidence.rights_basis === "pdm_supporting") {
+    return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: ["matching_canonical_license_url_or_independent_rights_basis"] };
+  }
   const pdmOnly = license.status === "supporting_hint" ||
     (!evidence.license_url && /public domain mark|creativecommons\.org\/publicdomain\/mark/i.test(licenseText));
   if (license.status === "unsupported_license" || claimsCreativeCommons && license.status === "not_a_cc_license") {
