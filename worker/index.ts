@@ -1134,7 +1134,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
         `SELECT r.identifier, f.filename, f.id AS file_id FROM rights_reviews r
          JOIN approved_media_files f ON f.review_id=r.id
          WHERE r.source='internet_archive' AND r.identifier IN (${placeholders})
-           AND r.review_status='approved' AND r.availability_status='free_verified' AND f.disabled_at IS NULL AND NOT EXISTS (SELECT 1 FROM rights_source_blocks b WHERE b.provider='internet_archive' AND b.provider_item_id=r.identifier AND b.active=1) AND f.disabled_at IS NULL
+           AND r.review_status='approved' AND r.availability_status='free_verified' AND f.disabled_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM rights_source_blocks b WHERE b.provider='internet_archive' AND b.provider_item_id=r.identifier AND b.active=1)
            AND (? IS NULL OR r.media_type=?)
            AND (? IS NULL OR r.external_id=? OR (r.external_id IS NULL AND r.provider IS NULL))
