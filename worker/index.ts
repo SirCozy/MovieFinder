@@ -1001,35 +1001,28 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
     return { candidate, files, runtimeSeconds, license, reason };
   });
 
-  // Batch all rights-review reads into one D1 query.
+  // Only persisted file rows tied to an approved review can unlock downloads.
   const identifiers = withFiles.map(item => item.candidate.identifier);
-  const reviewMap = new Map<string, string>();
+  const approvedFileMap = new Map<string, Map<string, number>>();
   if (identifiers.length) {
     const placeholders = identifiers.map(() => "?").join(",");
-    const reviewResult = await env.DB.prepare(
-      `SELECT identifier, evidence_json FROM rights_reviews
-       WHERE source=? AND identifier IN (${placeholders})
-       AND review_status='approved' AND availability_status='free_verified'`
-    ).bind("internet_archive", ...identifiers).all<{ identifier: string; evidence_json: string }>();
-    for (const row of reviewResult.results || []) reviewMap.set(row.identifier, row.evidence_json);
+    const approvedFiles = await env.DB.prepare(
+      `SELECT r.identifier, f.filename, f.id AS file_id FROM rights_reviews r
+       JOIN approved_media_files f ON f.review_id=r.id
+       WHERE r.source='internet_archive' AND r.identifier IN (${placeholders})
+         AND r.review_status='approved' AND r.availability_status='free_verified'`
+    ).bind(...identifiers).all<{identifier:string;filename:string;file_id:number}>();
+    for (const row of approvedFiles.results || []) {
+      if (!approvedFileMap.has(row.identifier)) approvedFileMap.set(row.identifier, new Map());
+      approvedFileMap.get(row.identifier)!.set(row.filename, Number(row.file_id));
+    }
   }
 
   return withFiles.map(({ candidate, files, runtimeSeconds, license, reason }) => {
-    let approvedNames: string[] = [];
-    const evidenceJson = reviewMap.get(candidate.identifier);
-    if (evidenceJson) {
-      try {
-        const evidence = JSON.parse(evidenceJson);
-        if (evaluateRights(evidence).availability_status === "free_verified" && Array.isArray(evidence.approved_file_names)) {
-          approvedNames = evidence.approved_file_names.filter((name: unknown): name is string => typeof name === "string");
-        }
-      } catch { /* Invalid review evidence never grants download access. */ }
-    }
+    const fileIds = approvedFileMap.get(candidate.identifier) || new Map<string, number>();
     const reviewedFiles = files.map(file => ({
       ...file,
-      download_url: approvedNames.includes(file.name)
-        ? `https://archive.org/download/${encodeURIComponent(candidate.identifier)}/${file.name.split("/").map(encodeURIComponent).join("/")}`
-        : null,
+      download_url: fileIds.has(file.name) ? `/api/v1/download/${fileIds.get(file.name)}` : null,
     }));
     const verified = reviewedFiles.some(file => Boolean(file.download_url));
     return {
