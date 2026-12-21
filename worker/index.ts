@@ -1504,26 +1504,36 @@ async function discoverHome(env:Env):Promise<Response> {
     fetchDiscoverTMDB('discover/tv',env,'tv'),
     fetchDiscoverPopular(env),
     searchAniListAnime(animeUrl).then(async response=>{if(!response.ok)throw new Error('AniList unavailable');const data=await response.json() as any;return Array.isArray(data.results)?data.results:[];}),
-    env.DB.prepare("SELECT source, identifier, evidence_json, created_at FROM rights_reviews WHERE review_status='approved' AND availability_status='free_verified' ORDER BY created_at DESC LIMIT 40").all<{source:string;identifier:string;evidence_json:string;created_at:string}>(),
+    env.DB.prepare("SELECT r.id AS review_id, r.source, r.identifier, r.media_type, r.provider, r.external_id, r.episode_label, r.evidence_json, r.created_at, f.id AS file_id, f.filename, f.format, f.size_bytes, f.episode_label AS file_episode_label FROM rights_reviews r JOIN approved_media_files f ON f.review_id=r.id WHERE r.review_status='approved' AND r.availability_status='free_verified' ORDER BY r.created_at DESC LIMIT 120").all<any>(),
   ]);
-  const verified:Array<DiscoverTitle & {added_at:string}> = [];
+  const verifiedMovies: Array<DiscoverTitle & {added_at:string}> = [];
+  const verifiedAnime: Array<DiscoverTitle & {added_at:string;files:any[];anilist_id:number}> = [];
+  const grouped = new Map<number, any>();
   if(approved.status==='fulfilled') for(const row of approved.value.results||[]){
     try {
       const evidence=JSON.parse(row.evidence_json);
-      const files=Array.isArray(evidence.approved_file_names)?evidence.approved_file_names.filter((name:unknown)=>typeof name==='string'):[];
+      if(evaluateRights(evidence).availability_status!=='free_verified')continue;
       const title=String(evidence.title||evidence.work_title||'').trim();
-      if(!title||!files.length||evaluateRights(evidence).availability_status!=='free_verified')continue;
-      const source=row.source==='internet_archive'?'https://archive.org/details/':row.source==='wikimedia_commons'?'https://commons.wikimedia.org/wiki/':'https://www.loc.gov/item/';
-      verified.push({id:'verified-'+row.source+'-'+row.identifier,title,overview:'This title has an approved file-specific rights review in MovieFinder.',release_date:evidence.release_date||(evidence.year?String(evidence.year).slice(0,4)+'-01-01':null),genre:'Verified free source',poster_url:typeof evidence.poster_url==='string'?evidence.poster_url:null,source_url:source+encodeURIComponent(row.identifier),media_type:'movie',added_at:row.created_at});
+      if(!title)continue;
+      const reviewId=Number(row.review_id);
+      if(!grouped.has(reviewId)) grouped.set(reviewId,{row,evidence,files:[]});
+      grouped.get(reviewId).files.push({id:Number(row.file_id),name:row.filename,format:row.format,size_bytes:row.size_bytes==null?null:Number(row.size_bytes),episode_label:row.file_episode_label||row.episode_label||null,download_url:'/api/v1/download/'+row.file_id});
     } catch { /* Invalid review evidence never grants homepage availability. */ }
+  }
+  for(const {row,evidence,files} of grouped.values()){
+    const title=String(evidence.title||evidence.work_title||'').trim();
+    const source=row.source==='internet_archive'?'https://archive.org/details/':row.source==='wikimedia_commons'?'https://commons.wikimedia.org/wiki/':'https://www.loc.gov/item/';
+    const common={id:'verified-'+row.source+'-'+row.identifier,title,overview:String(evidence.overview||'This title has an approved file-specific rights review in MovieFinder.'),release_date:evidence.release_date||(evidence.year?String(evidence.year).slice(0,4)+'-01-01':null),genre:evidence.genre||'Verified free source',poster_url:typeof evidence.poster_url==='string'?evidence.poster_url:null,source_url:source+encodeURIComponent(row.identifier),media_type:row.media_type||'movie',added_at:row.created_at};
+    if(row.media_type==='anime'&&row.provider==='anilist'&&/^[1-9][0-9]{0,9}$/.test(String(row.external_id||''))){
+      verifiedAnime.push({...common,id:'anilist-'+row.external_id,media_type:'anime',added_at:row.created_at,files,anilist_id:Number(row.external_id)});
+    } else if(row.media_type!=='anime') verifiedMovies.push(common as DiscoverTitle & {added_at:string});
   }
   const items=(result:PromiseSettledResult<any>):any[]=>result.status==='fulfilled'?(Array.isArray(result.value)?result.value:result.value.results||[]):[];
   const trending=items(movies);
   const recent=[...items(releases),...items(tvReleases)].sort((a,b)=>String(b.release_date||'').localeCompare(String(a.release_date||''))).slice(0,12);
-  const recentlyAdded = verified.filter(item => Number.isFinite(Date.parse(item.added_at)) && Date.parse(item.added_at) >= Date.now() - 30 * 86400000).slice(0,12);
-  return json({shelves:{trending_movies:trending.slice(0,16),popular_tv:items(tv).slice(0,16),trending_anime:items(anime).slice(0,16),recently_released:recent,free_to_watch:verified.slice(0,12),recently_added:recentlyAdded,popular:items(popular).slice(0,12)},availability:{movies:movies.status==='fulfilled',tv:tv.status==='fulfilled',anime:anime.status==='fulfilled',recent:releases.status==='fulfilled'&&tvReleases.status==='fulfilled',verified_free:approved.status==='fulfilled'&&verified.length>0,recently_added:approved.status==='fulfilled'}} ,200,{'Cache-Control':'public, max-age=900, s-maxage=1800'});
+  const recentlyAdded=verifiedMovies.filter(item=>Number.isFinite(Date.parse(item.added_at))&&Date.parse(item.added_at)>=Date.now()-30*86400000).slice(0,12);
+  return json({shelves:{trending_movies:trending.slice(0,16),popular_tv:items(tv).slice(0,16),trending_anime:items(anime).slice(0,16),recently_released:recent,free_to_watch:verifiedMovies.slice(0,12),recently_added:recentlyAdded,popular:items(popular).slice(0,12),verified_anime:verifiedAnime.slice(0,30)},availability:{movies:movies.status==='fulfilled',tv:tv.status==='fulfilled',anime:anime.status==='fulfilled',recent:releases.status==='fulfilled'&&tvReleases.status==='fulfilled',verified_free:approved.status==='fulfilled'&&verifiedMovies.length>0,verified_anime:approved.status==='fulfilled'&&verifiedAnime.length>0,recently_added:approved.status==='fulfilled'}},200,{'Cache-Control':'public, max-age=900, s-maxage=1800'});
 }
-
 async function handleWorkerRequest(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/health" && request.method === "GET") return json({ status: "ok", service: "moviefinder-api" });
