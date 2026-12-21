@@ -1498,7 +1498,7 @@ async function adminAnalytics(env: Env) {
 }
 async function rightsReviews(request: Request, env: Env) {
   if (request.method === "GET") {
-    const rows = await env.DB.prepare("SELECT r.id, r.source, r.identifier, r.media_type, r.provider, r.external_id, r.episode_label, r.review_status, r.availability_status, r.evidence_json, r.created_at, (SELECT COALESCE(SUM(f.download_count),0) FROM approved_media_files f WHERE f.review_id=r.id) AS download_count FROM rights_reviews r ORDER BY r.created_at DESC LIMIT 200").all();
+    const rows = await env.DB.prepare("SELECT r.id, r.source, r.identifier, r.media_type, r.provider, r.external_id, r.episode_label, r.review_status, r.availability_status, r.evidence_json, r.created_at, (SELECT COALESCE(SUM(f.download_count),0) FROM approved_media_files f WHERE f.review_id=r.id) AS download_count, (SELECT GROUP_CONCAT(DISTINCT f.license_type) FROM approved_media_files f WHERE f.review_id=r.id) AS license_types, (SELECT GROUP_CONCAT(DISTINCT f.license_url) FROM approved_media_files f WHERE f.review_id=r.id) AS license_urls FROM rights_reviews r ORDER BY r.created_at DESC LIMIT 200").all();
     return json(rows.results || []);
   }
   let payload: any;
