@@ -1030,7 +1030,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
           if (normalizeTitle(item.candidate.title) !== normalizeTitle(registry.canonical_title) || candidateYear !== Number(registry.release_year) || item.candidate.yearMismatch || item.candidate.trailerCollection || !item.metadata) continue;
           for (const file of item.files) {
             const identity = verifyRegistryFileIdentity({ title: registry.canonical_title, year: String(registry.release_year), filename: file.name, size_bytes: file.size_bytes, runtime_seconds: item.runtimeSeconds });
-            if (!identity.approved) { (item as any).verification_result = { status: "manual_review", reason_code: identity.reason_code }; continue; }
+            if (!identity.approved) { if ((item as any).verification_result?.status !== "approved") (item as any).verification_result = { status: "manual_review", reason_code: identity.reason_code }; continue; }
             const reachable = await verifyArchiveFileReachability(item.candidate.identifier, file.name);
             const verification = {
               status: reachable.ok ? "approved" : "manual_review", reason_code: reachable.reason_code,
@@ -1039,7 +1039,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
               registry: { provider: "tmdb", external_id: externalId, territory: registry.territory,
                 rights_status: "public_domain", legal_basis: registry.legal_basis, source_url: registry.source_url },
             };
-            if (!reachable.ok) { (item as any).verification_result = verification; continue; }
+            if (!reachable.ok) { if ((item as any).verification_result?.status !== "approved") (item as any).verification_result = verification; continue; }
             const evidence = {
               title: registry.canonical_title, year: registry.release_year, reviewer: "MovieFinder automated verifier",
               rights_authority_evidence: registry.legal_basis, license_text: "US public-domain title eligibility; file independently verified.",
@@ -1114,7 +1114,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
       approved: verified,
       license_metadata: license,
       license_review_status: verified ? "approved" : "candidate_requires_human_review",
-      approval_mode: verified ? ((item as any).verification_result ? "auto" : "manual") : null,
+      approval_mode: verified ? ((item as any).verification_result?.status === "approved" ? "auto" : "manual") : null,
       verification_result: (item as any).verification_result || null,
       availability_status: verified ? "free_verified" : "no_verified_free_source",
       rights_note: verified
