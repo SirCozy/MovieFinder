@@ -913,7 +913,7 @@ function candidateVideoFiles(files: unknown[]): Array<{name:string;format:string
     return rank(b.quality)-rank(a.quality) || (b.size_bytes || 0)-(a.size_bytes || 0);
   });
 }
-async function searchInternetArchiveCandidates(query: string, year: string, env: Env) {
+async function searchInternetArchiveCandidates(query: string, year: string, env: Env, mediaType: string | null = null, externalId: string | null = null) {
   const search = new URL("https://archive.org/advancedsearch.php");
   const safeQuery = query.replace(/["\\\\]/g, " ").replace(/[():]/g, " ").trim();
   const titleTerms = safeQuery.split(/\s+/).filter(Boolean).slice(0, 8).join(" AND ");
@@ -1010,8 +1010,13 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
       `SELECT r.identifier, f.filename, f.id AS file_id FROM rights_reviews r
        JOIN approved_media_files f ON f.review_id=r.id
        WHERE r.source='internet_archive' AND r.identifier IN (${placeholders})
-         AND r.review_status='approved' AND r.availability_status='free_verified'`
-    ).bind(...identifiers).all<{identifier:string;filename:string;file_id:number}>();
+         AND r.review_status='approved' AND r.availability_status='free_verified'
+         AND (? IS NULL OR r.media_type=?)
+         AND (? IS NULL OR r.external_id=?)
+         AND (? IS NULL OR r.provider=?)`
+    ).bind(...identifiers, mediaType, mediaType, externalId, externalId,
+      mediaType === 'anime' ? 'anilist' : mediaType ? 'tmdb' : null,
+      mediaType === 'anime' ? 'anilist' : mediaType ? 'tmdb' : null).all<{identifier:string;filename:string;file_id:number}>();
     for (const row of approvedFiles.results || []) {
       if (!approvedFileMap.has(row.identifier)) approvedFileMap.set(row.identifier, new Map());
       approvedFileMap.get(row.identifier)!.set(row.filename, Number(row.file_id));
@@ -1220,7 +1225,7 @@ async function searchDownloadCandidates(url: URL, env: Env) {
   const year = (url.searchParams.get("year") || "").trim();
   if (query.length < 2 || query.length > 120 || (year && !/^(18|19|20|21)\d{2}$/.test(year))) return error("Enter a valid movie title and optional four-digit release year.", 422);
   const [archive, loc, commons] = await Promise.allSettled([
-    searchInternetArchiveCandidates(query, year, env),
+    searchInternetArchiveCandidates(query, year, env, mediaType, externalId),
     searchLibraryOfCongressCandidates(query, year),
     searchWikimediaCommonsCandidates(query, year, env),
   ]);
