@@ -1014,7 +1014,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
       : !files.length ? "no_supported_video_file"
       : !licenseValue ? "missing_license_metadata"
       : null;
-    return { candidate, files, runtimeSeconds, license, reason, metadata_error };
+    return { candidate, files, runtimeSeconds, license, reason, metadata_error, metadata };
   });
 
 
@@ -1091,7 +1091,8 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
     }
   }
 
-  const results = withFiles.map(({ candidate, files, runtimeSeconds, license, reason, metadata_error }) => {
+  const results = withFiles.map((item) => {
+    const { candidate, files, runtimeSeconds, license, reason, metadata_error } = item;
     const fileIds = approvedFileMap.get(candidate.identifier) || new Map<string, number>();
     const reviewedFiles = files.map(file => ({
       ...file,
