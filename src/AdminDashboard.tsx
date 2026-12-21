@@ -113,9 +113,9 @@ export default function AdminDashboard() {
         approved_file_names: rightsDraft.approved_file_names.split("\n").map(name=>name.trim()).filter(Boolean),
       };
       const response=await fetch(`${API_BASE}/api/v1/admin/rights-reviews`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({source:rightsDraft.source,media_type:rightsDraft.media_type,provider:rightsDraft.provider,external_id:rightsDraft.external_id.trim(),episode_label:rightsDraft.episode_label.trim()||null,identifier:rightsDraft.identifier.trim(),evidence})});
-      const result=await response.json() as {detail?:string;availability_status?:string};
-      if(!response.ok) throw new Error(result.detail || "Could not save rights review.");
-      setRightsMessage(result.availability_status==="free_verified"?"Approved. Only the listed, reviewed files can now show direct download links.":"Saved as pending. Complete all evidence and confirmations before downloads can be enabled.");
+      const result=await response.json() as {detail?:string;availability_status?:string;missing_evidence?:string[];reason_code?:string};
+      if(!response.ok) throw new Error((result.detail || "Could not save rights review.") + (result.reason_code ? " [" + result.reason_code + "]" : ""));
+      setRightsMessage(result.availability_status==="free_verified"?"Approved. Only the listed, reviewed files can now show direct download links.":"Saved as pending. Missing evidence: " + ((result.missing_evidence || []).join(", ") || "manual review required") + ".");
       const refreshed=await fetch(`${API_BASE}/api/v1/admin/rights-reviews`);
       if(refreshed.ok) setRightsReviews(await refreshed.json() as RightsReview[]);
     } catch(err) { setRightsMessage(err instanceof Error?err.message:"Could not save rights review."); }
