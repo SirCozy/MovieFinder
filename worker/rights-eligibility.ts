@@ -28,8 +28,9 @@ export function evaluateTerritoryEligibility(input: TerritoryEligibilityInput) {
 
   const termYears = Number(rule.term_years);
   const latestEligibleYear = input.currentYear - termYears - 1;
-  const candidateYear = Number(input.candidateReleaseYear);
-  const candidateYearScreen = Number.isInteger(candidateYear)
+  const hasCandidateYear = input.candidateReleaseYear !== null && input.candidateReleaseYear !== undefined && String(input.candidateReleaseYear).trim() !== "";
+  const candidateYear = hasCandidateYear ? Number(input.candidateReleaseYear) : Number.NaN;
+  const candidateYearScreen = Number.isInteger(candidateYear) && candidateYear >= 1 && candidateYear <= input.currentYear
     ? candidateYear <= latestEligibleYear ? "at_or_before_cutoff" as const : "after_cutoff" as const
     : "not_available" as const;
 
