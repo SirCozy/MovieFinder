@@ -1047,10 +1047,11 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
               rights_confirmed: true, license_applies_to_file: true, attribution_reviewed: true,
               reviewed_at: new Date().toISOString(), approved_file_names: [file.name], approval_mode: "auto", verification_result: verification,
             };
-            await env.DB.prepare("INSERT INTO rights_reviews (source, identifier, review_status, availability_status, evidence_json, media_type, provider, external_id) VALUES ('internet_archive', ?, 'approved', 'free_verified', ?, 'movie', 'tmdb', ?) ON CONFLICT(source, identifier) DO UPDATE SET review_status=CASE WHEN rights_reviews.review_status='approved' THEN rights_reviews.review_status ELSE 'approved' END, availability_status=CASE WHEN rights_reviews.review_status='approved' THEN rights_reviews.availability_status ELSE 'free_verified' END, evidence_json=CASE WHEN rights_reviews.review_status='approved' THEN rights_reviews.evidence_json ELSE excluded.evidence_json END, media_type='movie', provider='tmdb', external_id=excluded.external_id")
+            await env.DB.prepare("INSERT INTO rights_reviews (source, identifier, review_status, availability_status, evidence_json, media_type, provider, external_id) VALUES ('internet_archive', ?, 'approved', 'free_verified', ?, 'movie', 'tmdb', ?) ON CONFLICT(source, identifier) DO UPDATE SET review_status='approved', availability_status='free_verified', evidence_json=excluded.evidence_json, media_type='movie', provider='tmdb', external_id=excluded.external_id WHERE rights_reviews.review_status!='approved' AND (rights_reviews.external_id IS NULL OR rights_reviews.external_id=excluded.external_id)")
               .bind(item.candidate.identifier, JSON.stringify(evidence), externalId).run();
-            const review = await env.DB.prepare("SELECT id FROM rights_reviews WHERE source='internet_archive' AND identifier=?").bind(item.candidate.identifier).first<{id:number}>();
-            if (!review?.id) continue;
+            const review = await env.DB.prepare("SELECT id, review_status, provider, external_id FROM rights_reviews WHERE source='internet_archive' AND identifier=?")
+              .bind(item.candidate.identifier).first<{id:number;review_status:string;provider:string|null;external_id:string|null}>();
+            if (!review?.id || review.review_status !== "approved" || review.provider !== "tmdb" || review.external_id !== externalId) continue;
             const existing = await env.DB.prepare("SELECT id FROM approved_media_files WHERE review_id=? AND filename=?").bind(review.id, file.name).first<{id:number}>();
             if (!existing?.id) {
               await env.DB.prepare("INSERT INTO approved_media_files (review_id, filename, format, size_bytes, approval_mode, verified_at, verification_result) VALUES (?, ?, ?, ?, 'auto', CURRENT_TIMESTAMP, ?)")
