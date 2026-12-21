@@ -198,9 +198,17 @@ export function archiveDownloadUrl(identifier: string, filename: string): string
   if (segments.some(segment => !segment || segment === "." || segment === ".." || segment.length > 180)) return null;
   return "https://archive.org/download/" + encodeURIComponent(identifier) + "/" + segments.map(encodeURIComponent).join("/");
 }
-export function evaluateRights(evidence: Record<string, unknown>) {
+export function evaluateRights(evidence: Record<string, unknown>): {
+  availability_status: string;
+  license_review_status: string;
+  missing_evidence: string[];
+  license_type: string | null;
+  license_url: string | null;
+  attribution: Record<string, string> | null;
+} {
+  const emptyAttribution = null;
   if (evidence.rejected === true) {
-    return { availability_status: "no_verified_free_source", license_review_status: "rejected", missing_evidence: [] as string[] };
+    return { availability_status: "no_verified_free_source", license_review_status: "rejected", missing_evidence: [], license_type: null, license_url: null, attribution: emptyAttribution };
   }
   const license = evaluateCreativeCommonsEvidence(evidence);
   const licenseText = String(evidence.license_text || "").toLowerCase();
@@ -209,26 +217,25 @@ export function evaluateRights(evidence: Record<string, unknown>) {
       (evidence.rights_basis === "cc_by_4_0" && license.license_type !== "cc_by_4_0") ||
       (evidence.rights_basis === "public_domain" && (license.license_type === "cc0" || license.license_type === "cc_by_4_0")) ||
       evidence.rights_basis === "pdm_supporting") {
-    return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: ["matching_canonical_license_url_or_independent_rights_basis"] };
+    return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: ["matching_canonical_license_url_or_independent_rights_basis"], license_type: license.license_type, license_url: license.license_url, attribution: null };
   }
   const pdmOnly = license.status === "supporting_hint" ||
     (!evidence.license_url && /public domain mark|creativecommons\.org\/publicdomain\/mark/i.test(licenseText));
-  if (license.status === "unsupported_license" || claimsCreativeCommons && license.status === "not_a_cc_license") {
-    return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: ["canonical_supported_license_url"] };
+  if (license.status === "unsupported_license" || (claimsCreativeCommons && license.status === "not_a_cc_license")) {
+    return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: ["canonical_supported_license_url"], license_type: license.license_type, license_url: license.license_url, attribution: null };
   }
   if (pdmOnly && evidence.rights_basis !== "public_domain") {
-    return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: ["independent_public_domain_or_rightsholder_basis"], license_type: "public_domain_mark_supporting" };
+    return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: ["independent_public_domain_or_rightsholder_basis"], license_type: "public_domain_mark_supporting", license_url: license.license_url, attribution: null };
   }
   if (license.status === "evidence_required") {
-    return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: license.missing_evidence, license_type: license.license_type };
+    return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: license.missing_evidence, license_type: license.license_type, license_url: license.license_url, attribution: null };
   }
   const required = ["reviewer", "rights_authority_evidence", "file_inspection_note"];
   if (evidence.identity_confirmed !== true) required.push("identity_confirmed");
   if (!isSafeEvidenceUrl(evidence.identity_evidence_url)) required.push("identity_evidence_url");
-  if (license.status === "not_a_cc_license") required.push("license_text");
-  if (license.status === "not_a_cc_license" || license.license_type === "cc_by_4_0") {
-    // CC BY requires attribution review; CC0 does not impose an attribution condition.
-    if (license.status === "not_a_cc_license") required.push("attribution_reviewed");
+  if (license.status === "not_a_cc_license") {
+    required.push("license_text");
+    required.push("attribution_reviewed");
   }
   const missing = required.filter(key => !String(evidence[key] || "").trim());
   const reviewedAt = String(evidence.reviewed_at || "").trim();
@@ -236,15 +243,14 @@ export function evaluateRights(evidence: Record<string, unknown>) {
   for (const key of ["rights_confirmed", "license_applies_to_file"]) {
     if (evidence[key] !== true) missing.push(key);
   }
-  if (license.status === "not_a_cc_license" && evidence.attribution_reviewed !== true) missing.push("attribution_reviewed");
   if (license.status === "verified_candidate" && license.license_type === "cc_by_4_0" && evidence.attribution_reviewed !== true) missing.push("attribution_reviewed");
   if (missing.length) {
-    return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: Array.from(new Set(missing)), license_type: license.license_type || (pdmOnly ? "public_domain_mark_supporting" : "manual_rights_basis") };
+    return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: Array.from(new Set(missing)), license_type: license.license_type || (pdmOnly ? "public_domain_mark_supporting" : "manual_rights_basis"), license_url: license.license_url, attribution: license.attribution };
   }
   return {
     availability_status: "free_verified",
     license_review_status: "approved",
-    missing_evidence: [] as string[],
+    missing_evidence: [],
     license_type: license.license_type || (pdmOnly ? "public_domain_with_pdm_hint" : "manual_rights_basis"),
     license_url: license.license_url,
     attribution: license.attribution,
