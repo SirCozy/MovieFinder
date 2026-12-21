@@ -718,7 +718,7 @@ test("Archive metadata failures are visible as partial results instead of a fals
     const payload = await response.json();
     assert.equal(response.status, 200);
     assert.equal(payload.provider_status.internet_archive, "partial");
-    assert.match(payload.provider_errors.internet_archive, /metadata checks failed/i);
+    assert.match(payload.provider_errors.internet_archive, /metadata timed out or failed/i);
     const candidate = payload.results.find(item => item.identifier === "night-of-the-living-dead-1968-english");
     assert.ok(candidate);
     assert.equal(candidate.metadata_error, "metadata_timeout_or_network_error");
