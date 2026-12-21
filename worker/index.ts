@@ -1444,7 +1444,7 @@ async function searchDownloadCandidates(url: URL, env: Env, requesterTerritory: 
   if (requestedType && !mediaType) return error("Invalid media type.", 422);
   if (mediaType === "anime" && (!externalId || !/^[1-9][0-9]{0,9}$/.test(externalId))) return error("Anime source checks require the AniList ID.", 422);
   if (query.length < 2 || query.length > 120 || (year && !/^(18|19|20|21)\d{2}$/.test(year))) return error("Enter a valid title and optional four-digit release year.", 422);
-  if (externalId && mediaType === "movie") {
+  if (externalId && (mediaType === "movie" || mediaType === "tv")) {
     const blockedTitle = await env.DB.prepare("SELECT id FROM rights_source_blocks WHERE provider='tmdb' AND provider_item_id=? AND active=1 LIMIT 1").bind(externalId).first<{id:number}>();
     if (blockedTitle) return json({ provider_status: { internet_archive: "available", library_of_congress: "available", wikimedia_commons: "available" }, provider_errors: {}, results: [], note: "This title's MovieFinder source links are temporarily disabled while a rights report is reviewed." });
   }
