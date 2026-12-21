@@ -1134,7 +1134,8 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
         `SELECT r.identifier, f.filename, f.id AS file_id FROM rights_reviews r
          JOIN approved_media_files f ON f.review_id=r.id
          WHERE r.source='internet_archive' AND r.identifier IN (${placeholders})
-           AND r.review_status='approved' AND r.availability_status='free_verified'
+           AND r.review_status='approved' AND r.availability_status='free_verified' AND f.disabled_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM rights_source_blocks b WHERE b.provider='internet_archive' AND b.provider_item_id=r.identifier AND b.active=1)
            AND (? IS NULL OR r.media_type=?)
            AND (? IS NULL OR r.external_id=? OR (r.external_id IS NULL AND r.provider IS NULL))
            AND (? IS NULL OR r.provider=? OR (r.external_id IS NULL AND r.provider IS NULL))`
@@ -1287,6 +1288,7 @@ async function searchWikimediaCommonsCandidates(query: string, year: string, env
       } catch { /* Invalid review evidence never grants download access. */ }
     }
     const approved = approvedNames.includes(fileName);
+    const blocked = await env.DB.prepare("SELECT id FROM rights_source_blocks WHERE provider='wikimedia_commons' AND provider_item_id=? AND active=1 LIMIT 1").bind(pageTitle).first<{id:number}>();
     const fileUrl = safeHttpsUrl(info.url);
     results.push({
       source: "wikimedia_commons",
@@ -1300,7 +1302,7 @@ async function searchWikimediaCommonsCandidates(query: string, year: string, env
         ? "This exact Wikimedia Commons file has passed MovieFinder's documented rights review."
         : "Wikimedia Commons provides a video-file candidate and licence metadata. Verify the original work's rights, licence applicability and attribution for this exact file before enabling downloads.",
       files: files.map(file => ({ ...file, download_url: approved && fileUrl ? fileUrl : null })),
-      source_page: `https://commons.wikimedia.org/wiki/${encodeURIComponent(pageTitle.replace(/ /g, "_"))}`,
+      source_page: blocked ? null : `https://commons.wikimedia.org/wiki/${encodeURIComponent(pageTitle.replace(/ /g, "_"))}`, source_blocked: Boolean(blocked),
     });
   }
   return results;
