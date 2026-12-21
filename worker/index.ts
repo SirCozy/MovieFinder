@@ -1,3 +1,4 @@
+import { evaluateTerritoryEligibility } from "./rights-eligibility";
 interface D1Result<T = Record<string, unknown>> {
   results: T[];
   success: boolean;
@@ -1064,6 +1065,17 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
     } catch { registryLookupError = "rights_registry_unavailable"; }
   }
 
+  let territoryRule: {territory:string;work_category:string;term_years:number;counting_basis:string;legal_basis:string;source_url:string} | null = null;
+  let territoryRuleError: string | null = null;
+  if (territory && mediaType === "movie") {
+    try {
+      territoryRule = await env.DB.prepare("SELECT territory, work_category, term_years, counting_basis, legal_basis, source_url FROM rights_eligibility_rules WHERE territory=? AND work_category='audiovisual' LIMIT 1")
+        .bind(territory).first<typeof territoryRule extends infer T ? Exclude<T, null> : never>();
+    } catch {
+      territoryRuleError = "territory_eligibility_rule_unavailable";
+    }
+  }
+
   // A missing/unmigrated preview D1 table must not hide catalogue candidates.
   // Fail closed for downloads, but preserve search results and report the lookup problem.
   const identifiers = withFiles.map(item => item.candidate.identifier);
@@ -1110,6 +1122,15 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
       file_count: reviewedFiles.length,
       score: candidate.score,
       rejection_reason: verified ? null : approvalLookupError || (item as any).verification_result?.reason_code || reason || (fileIds.size ? "approved_file_not_in_current_archive_listing" : "rights_review_required"),
+      territory_eligibility: territoryRule ? evaluateTerritoryEligibility({
+        territory: territoryRule.territory,
+        workCategory: territoryRule.work_category,
+        currentYear: new Date().getUTCFullYear(),
+        rule: territoryRule,
+        originalWorkVerified: false,
+        candidateReleaseYear: Number(candidate.candidateYear || 0) || null,
+      }) : null,
+      territory_eligibility_error: territoryRuleError,
       metadata_error: metadata_error || null,
       approved: verified,
       license_metadata: license,
