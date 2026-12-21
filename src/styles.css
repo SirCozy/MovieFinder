@@ -245,3 +245,24 @@
 .discover-honesty{font-size:10px;color:#888;line-height:1.6;margin:16px 0 0}
 #discover-lower-sentinel{height:1px}
 @media(max-width:700px){.discover-home{padding:10px 18px 36px}.discover-shelf{padding:18px 0 12px}.discover-shelf-heading h2{font-size:23px}.discover-row{grid-auto-columns:38%;gap:11px}.discover-card-title{font-size:10px}}
+
+/* Discovery home follows the same poster-card layout as search results. */
+.discover-hero{min-height:0;padding-top:30px;padding-bottom:24px}
+.discover-hero .hero-copy>small,.discover-hero .hero-copy>h1,.discover-hero .hero-copy>p,.discover-hero .quick-searches,.discover-hero .features{display:none}
+.discover-hero .search{margin-top:0;max-width:680px}
+.discover-home{padding-top:8px}
+.discover-shelf{padding:20px 0 26px}
+.discover-shelf-heading{margin-bottom:18px}
+.discover-shelf-heading h2{font-size:27px}
+.discover-grid{grid-auto-flow:initial;grid-auto-columns:initial;overflow:visible;padding:0;scrollbar-width:auto}
+.discover-movie{cursor:pointer}
+.discover-movie:focus-visible{outline:2px solid #d9b578;outline-offset:4px;border-radius:6px}
+.discover-movie .poster{aspect-ratio:2/3}
+.discover-movie .meta{align-items:center}
+@media(max-width:700px){
+  .discover-hero{padding:18px 18px 14px;min-height:0}
+  .discover-home{padding:4px 18px 32px}
+  .discover-shelf{padding:16px 0 20px}
+  .discover-shelf-heading h2{font-size:23px}
+  .discover-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 13px}
+}
