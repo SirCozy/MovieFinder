@@ -35,10 +35,11 @@ export default function DiscoveryHome({onOpen,onAnime}:Props) {
     return ()=>controller.abort();
   },[]);
   useEffect(()=>{
+    if(loading)return;
     const node=document.getElementById('discover-lower-sentinel'); if(!node)return;
     const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting)){setShowLower(true);observer.disconnect();}},{rootMargin:'320px'});
     observer.observe(node); return ()=>observer.disconnect();
-  },[]);
+  },[loading]);
   const upper:Shelf[]=[
     {key:'trending_movies',title:'Trending Movies',eyebrow:'WHAT EVERYONE IS WATCHING',items:shelves.trending_movies||[]},
     {key:'popular_tv',title:'Popular TV Shows',eyebrow:'BINGE-WORTHY SERIES',items:shelves.popular_tv||[]},
@@ -46,15 +47,15 @@ export default function DiscoveryHome({onOpen,onAnime}:Props) {
   ];
   const lower:Shelf[]=[
     {key:'recently_released',title:'Recently Released',eyebrow:'NEW RELEASES',items:shelves.recently_released||[]},
-    {key:'free_to_watch',title:'Free to Watch',eyebrow:'RIGHTS VERIFIED IN OUR CATALOG',items:shelves.free_to_watch||[],emptyMessage:'Verified public-domain titles appear here after review.'},
+    {key:'free_to_watch',title:'Free to Watch',eyebrow:'RIGHTS VERIFIED IN OUR CATALOG',items:shelves.free_to_watch||[],emptyMessage:'Verified free-to-use titles appear here after review.'},
     {key:'recently_added',title:'Recently Added',eyebrow:'NEWLY APPROVED BY MOVIEFINDER',items:shelves.recently_added||[],emptyMessage:'Newly approved titles from the last 30 days will appear here.'},
     {key:'popular',title:'Popular Picks',eyebrow:'MORE TO EXPLORE',items:shelves.popular||[]},
   ];
   return <div className="discover-home">
     {loading&&<div className="discover-loading"><span className="loader"/> Loading your shelves…</div>}
     {error&&<div className="search-message error">{error}</div>}
-    {upper.map(shelf=><ShelfRow key={shelf.key} shelf={shelf} onOpen={onOpen} onAnime={onAnime}/>)}
+    {!loading&&upper.map(shelf=><ShelfRow key={shelf.key} shelf={shelf} onOpen={onOpen} onAnime={onAnime}/>)}
     <div id="discover-lower-sentinel" aria-hidden="true"/>
-    {showLower&&lower.map(shelf=><ShelfRow key={shelf.key} shelf={shelf} onOpen={onOpen} onAnime={onAnime}/>)}
+    {!loading&&showLower&&lower.map(shelf=><ShelfRow key={shelf.key} shelf={shelf} onOpen={onOpen} onAnime={onAnime}/>)}
   </div>;
 }
