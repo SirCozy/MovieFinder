@@ -4,6 +4,7 @@ import { Activity, BarChart3, CalendarDays, Heart, KeyRound, RefreshCw, Users, M
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 type RightsReview = { source:string; identifier:string; media_type?:string; provider?:string|null; external_id?:string|null; episode_label?:string|null; download_count?:number; license_types?:string|null; license_urls?:string|null; review_status:string; availability_status:string; created_at:string };
 type Feedback = { id:number; category:string; message:string; contact_email:string|null; status:string; created_at:string };
+type RightsReport = {id:number;reference:string;report_type:'copyright'|'counter_notice';original_report_id:number|null;moviefinder_url:string|null;source_url:string|null;work_title:string;reporter_name:string;reporter_contact:string;authority_evidence:string;signed_statement:string;status:string;reviewer_notes:string|null;action_taken:string|null;file_id:number|null;provider:string|null;provider_item_id:string|null;target_type:string;created_at:string;updated_at:string;events?:{event_type:string;previous_status:string|null;new_status:string|null;reviewer:string|null;notes:string|null;created_at:string}[]};
 type Sponsor = { id:number; placement_key:string; sponsor_name:string; label:string; creative_url:string; destination_url:string; is_enabled:number; starts_at:string|null; ends_at:string|null };
 type Security = {
   window:string; blocked_requests:number; unique_clients:number;
@@ -28,6 +29,11 @@ export default function AdminDashboard() {
   const [loading, setLoading] = useState(false);
   const [sponsors, setSponsors] = useState<Sponsor[]>([]);
   const [feedback, setFeedback] = useState<Feedback[]>([]);
+  const [rightsReports, setRightsReports] = useState<RightsReport[]>([]);
+  const [rightsActionBusy, setRightsActionBusy] = useState(false);
+  const [rightsReviewer, setRightsReviewer] = useState('');
+  const [rightsDecisionNotes, setRightsDecisionNotes] = useState('');
+  const [rightsActionMessage, setRightsActionMessage] = useState('');
   const [rightsReviews, setRightsReviews] = useState<RightsReview[]>([]);
   const [rightsBusy, setRightsBusy] = useState(false);
   const [rightsMessage, setRightsMessage] = useState("");
@@ -64,6 +70,9 @@ export default function AdminDashboard() {
       const feedbackResponse = await fetch(`${API_BASE}/api/v1/admin/feedback`);
       if (!feedbackResponse.ok) throw new Error("Usage data loaded, but beta feedback could not be opened.");
       setFeedback(await feedbackResponse.json() as Feedback[]);
+      const rightsReportsResponse = await fetch(`${API_BASE}/api/v1/admin/rights-reports`);
+      if (!rightsReportsResponse.ok) throw new Error('Usage data loaded, but rights reports could not be opened.');
+      setRightsReports(await rightsReportsResponse.json() as RightsReport[]);
     } catch (err) { setData(null); setError(err instanceof Error ? err.message : "Could not load analytics."); }
     finally { setLoading(false); }
   }
@@ -83,6 +92,22 @@ export default function AdminDashboard() {
   async function logout() {
     await fetch(`${API_BASE}/api/v1/admin/auth/logout`, { method: "POST" });
     window.location.reload();
+  }
+
+  async function updateRightsReport(report:RightsReport, action:'review'|'disable'|'restore'|'reject') {
+    const reviewer = rightsReviewer.trim();
+    const notes = rightsDecisionNotes.trim();
+    if (!reviewer || !notes) { setRightsActionMessage('Enter the reviewer name and decision notes before taking an action.'); return; }
+    setRightsActionBusy(true); setRightsActionMessage('');
+    try {
+      const response=await fetch(`${API_BASE}/api/v1/admin/rights-reports`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:report.id,action,reviewer:reviewer.trim(),notes:notes.trim()})});
+      const result=await response.json().catch(()=>({}));
+      if(!response.ok) throw new Error(result.detail||'Could not update this rights report.');
+      setRightsActionMessage(`${report.reference} updated: ${result.status || action}.`);
+      const refreshed=await fetch(`${API_BASE}/api/v1/admin/rights-reports`);
+      if(refreshed.ok)setRightsReports(await refreshed.json() as RightsReport[]);
+    } catch(err) {setRightsActionMessage(err instanceof Error?err.message:'Could not update rights report.');}
+    finally {setRightsActionBusy(false);}
   }
 
 
@@ -224,7 +249,14 @@ export default function AdminDashboard() {
           <div className="sponsor-list">{reports?.daily_reports.length ? reports.daily_reports.map(item=><article key={item.report_date}><div><b>{item.report_date}</b><small>{item.total_events.toLocaleString()} events · {item.unique_sessions.toLocaleString()} sessions · {item.api_total.toLocaleString()} API requests</small><small>{item.rate_limit_blocks.toLocaleString()} rate-limit blocks · {item.filtered_automated_events.toLocaleString()} filtered automated events</small></div></article>) : <p className="admin-empty">No daily snapshots yet. The first report will be saved after the next UTC day closes.</p>}</div>
         </section>
 
-                <section className="admin-panel sponsor-admin">
+                <section className="admin-panel sponsor-admin rights-reports-panel">
+<div className="admin-panel-title"><div><ShieldAlert/><h2>Copyright &amp; Rights Reports</h2></div><small>PRIVATE REVIEW QUEUE · LATEST 100</small></div>
+<p className="admin-empty">Review complaints and counter-notices here. Disabling a MovieFinder link does not remove the original file from its third-party provider. Every decision and enforcement action is recorded.</p>
+          <div className="rights-reviewer-fields"><label>Reviewer name<input value={rightsReviewer} onChange={e=>setRightsReviewer(e.target.value)} maxLength={120} placeholder="Your name"/></label><label>Decision notes<input value={rightsDecisionNotes} onChange={e=>setRightsDecisionNotes(e.target.value)} maxLength={2000} placeholder="Reason for the action"/></label></div>
+{rightsActionMessage && <p className="admin-empty" role="status">{rightsActionMessage}</p>}
+<div className="sponsor-list">{rightsReports.length?rightsReports.map(report=><article className="rights-report-item" key={report.id}><div><b>{report.reference} · {report.report_type.replace('_',' ')}</b><small>{report.work_title} · {report.status} · {new Date(report.created_at.replace(' ','T')+'Z').toLocaleString()}</small><small>From: {report.reporter_name} · {report.reporter_contact}</small><small>Target: {report.target_type} {report.file_id?'· file #'+report.file_id:''} {report.provider_item_id?'· '+report.provider+':'+report.provider_item_id:''}</small>{report.moviefinder_url&&<a href={report.moviefinder_url} target="_blank" rel="noreferrer">MovieFinder URL</a>}{report.source_url&&<a href={report.source_url} target="_blank" rel="noreferrer">Original source URL</a>}<p>{report.authority_evidence}</p><p>{report.signed_statement}</p>{report.reviewer_notes&&<small>Latest notes: {report.reviewer_notes}</small>}{report.events?.length ? <details><summary>Audit history ({report.events.length})</summary>{report.events.map((event,index)=><p key={index}><small>{event.event_type} · {event.previous_status||'—'} → {event.new_status||'—'} · {event.reviewer||'system'} · {new Date(event.created_at.replace(' ','T')+'Z').toLocaleString()}</small><br/>{event.notes}</p>)}</details>:null}</div><div className="sponsor-actions rights-report-actions"><button disabled={rightsActionBusy||report.status==='rejected'||report.status==='restored'} onClick={()=>void updateRightsReport(report,'review')}>Review</button><button disabled={rightsActionBusy||report.status==='disabled'||report.status==='rejected'||report.report_type==='counter_notice'} onClick={()=>void updateRightsReport(report,'disable')}>Disable link</button><button disabled={rightsActionBusy||(report.status!=='disabled'&&!(report.report_type==='counter_notice'&&['pending','under_review'].includes(report.status)))} onClick={()=>void updateRightsReport(report,'restore')}>Restore</button><button disabled={rightsActionBusy||report.status==='rejected'} onClick={()=>void updateRightsReport(report,'reject')}>Reject</button></div></article>):<p className="admin-empty">No rights reports have been submitted.</p>}</div>
+</section>
+<section className="admin-panel sponsor-admin">
           <div className="admin-panel-title"><div><Activity/><h2>Beta feedback</h2></div><small>PRIVATE SUBMISSIONS · LATEST 100</small></div>
           <p className="admin-empty">Feedback sent through the public form. Optional contact emails are shown only when a user chooses to provide one.</p>
           <div className="sponsor-list">{feedback.length ? feedback.map(item=><article className="feedback-admin-item" key={item.id}><div><b>{item.category.replace(/_/g," ")} · #{item.id}</b><small>{new Date(item.created_at.replace(" ","T")+"Z").toLocaleString()} · {item.status}</small><p>{item.message}</p>{item.contact_email && <small>Follow-up: {item.contact_email}</small>}</div></article>) : <p className="admin-empty">No feedback has been submitted yet.</p>}</div>

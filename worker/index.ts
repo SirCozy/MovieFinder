@@ -3,7 +3,7 @@ import { evaluateTerritoryEligibility } from "./rights-eligibility.ts";
 interface D1Result<T = Record<string, unknown>> {
   results: T[];
   success: boolean;
-  meta?: { changes?: number; rows_read?: number; rows_written?: number };
+  meta?: { changes?: number; rows_read?: number; rows_written?: number; last_row_id?: number };
 }
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
@@ -1134,7 +1134,8 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
         `SELECT r.identifier, f.filename, f.id AS file_id FROM rights_reviews r
          JOIN approved_media_files f ON f.review_id=r.id
          WHERE r.source='internet_archive' AND r.identifier IN (${placeholders})
-           AND r.review_status='approved' AND r.availability_status='free_verified'
+           AND r.review_status='approved' AND r.availability_status='free_verified' AND f.disabled_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM rights_source_blocks b WHERE b.provider='internet_archive' AND b.provider_item_id=r.identifier AND b.active=1)
            AND (? IS NULL OR r.media_type=?)
            AND (? IS NULL OR r.external_id=? OR (r.external_id IS NULL AND r.provider IS NULL))
            AND (? IS NULL OR r.provider=? OR (r.external_id IS NULL AND r.provider IS NULL))`
@@ -1150,6 +1151,9 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
     }
   }
 
+  const blockedIdentifiers=new Set<string>();let blockLookupFailed=false;
+  try {const ids=withFiles.map(item=>String(item.candidate.identifier||'')).filter(Boolean);if(ids.length){const placeholders=ids.map(()=>'?').join(',');const blocked=await env.DB.prepare("SELECT DISTINCT provider_item_id FROM rights_source_blocks WHERE provider='internet_archive' AND active=1 AND provider_item_id IN ("+placeholders+")").bind(...ids).all<{provider_item_id:string}>();for(const row of blocked.results||[])blockedIdentifiers.add(row.provider_item_id);}}
+  catch {blockLookupFailed=true;}
   const results = withFiles.map((item) => {
     const { candidate, files, runtimeSeconds, license, reason, metadata_error } = item;
     const fileIds = approvedFileMap.get(candidate.identifier) || new Map<string, number>();
@@ -1188,7 +1192,8 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
         ? "This specific file has passed MovieFinder's documented rights review."
         : "Search match only. Direct downloads remain disabled until the exact file and applicable rights are approved.",
       files: reviewedFiles,
-      source_page: `https://archive.org/details/${encodeURIComponent(candidate.identifier)}`,
+      source_page: blockLookupFailed || blockedIdentifiers.has(candidate.identifier) ? null : `https://archive.org/details/${encodeURIComponent(candidate.identifier)}`,
+      source_blocked: blockedIdentifiers.has(candidate.identifier) || blockLookupFailed,
     };
   });
   return {
@@ -1283,6 +1288,7 @@ async function searchWikimediaCommonsCandidates(query: string, year: string, env
       } catch { /* Invalid review evidence never grants download access. */ }
     }
     const approved = approvedNames.includes(fileName);
+    const blocked = await env.DB.prepare("SELECT id FROM rights_source_blocks WHERE provider='wikimedia_commons' AND provider_item_id=? AND active=1 LIMIT 1").bind(pageTitle).first<{id:number}>();
     const fileUrl = safeHttpsUrl(info.url);
     results.push({
       source: "wikimedia_commons",
@@ -1296,7 +1302,7 @@ async function searchWikimediaCommonsCandidates(query: string, year: string, env
         ? "This exact Wikimedia Commons file has passed MovieFinder's documented rights review."
         : "Wikimedia Commons provides a video-file candidate and licence metadata. Verify the original work's rights, licence applicability and attribution for this exact file before enabling downloads.",
       files: files.map(file => ({ ...file, download_url: approved && fileUrl ? fileUrl : null })),
-      source_page: `https://commons.wikimedia.org/wiki/${encodeURIComponent(pageTitle.replace(/ /g, "_"))}`,
+      source_page: blocked ? null : `https://commons.wikimedia.org/wiki/${encodeURIComponent(pageTitle.replace(/ /g, "_"))}`, source_blocked: Boolean(blocked),
     });
   }
   return results;
@@ -1386,6 +1392,10 @@ async function searchDownloadCandidates(url: URL, env: Env, requesterTerritory: 
     ...(loc.status === "fulfilled" ? loc.value : []),
     ...(commons.status === "fulfilled" ? commons.value : []),
   ];
+  if(loc.status==='fulfilled'){
+    try{const blocked=await env.DB.prepare("SELECT provider_item_id FROM rights_source_blocks WHERE provider='library_of_congress' AND active=1").all<{provider_item_id:string}>();const blockedSet=new Set((blocked.results||[]).map(row=>row.provider_item_id));for(const item of results){if(item.source==='library_of_congress'&&item.source_page){const parsed=new URL(item.source_page);const key=parsed.hostname.toLowerCase()+parsed.pathname.replace(/\/$/,'');if(blockedSet.has(key)){item.source_page=null;item.source_blocked=true;}}}}
+    catch{for(const item of results){if(item.source==='library_of_congress'){item.source_page=null;item.source_blocked=true;}}}
+  }
   const metadataFailures = archive.status === "fulfilled" ? archive.value.metadata_failures : 0;
   const approvalLookupError = archive.status === "fulfilled" ? archive.value.approval_lookup_error : null;
   const archivePartial = metadataFailures > 0 || Boolean(approvalLookupError);
@@ -1437,6 +1447,80 @@ async function analytics(request: Request, env: Env) {
   }
   await env.DB.prepare("INSERT INTO usage_events (event_name, anonymous_session_id) VALUES (?, ?)").bind(eventName, session).run();
   return json({ status: "accepted" }, 202);
+}
+async function submitRightsReport(request: Request, env: Env): Promise<Response> {
+  let payload:any; try { payload=await request.json(); } catch { return error('Invalid JSON body.',400); }
+  const reportType=String(payload?.report_type||'').trim(), workTitle=String(payload?.work_title||'').trim();
+  const reporterName=String(payload?.reporter_name||'').trim(), reporterContact=String(payload?.reporter_contact||'').trim();
+  const authorityEvidence=String(payload?.authority_evidence||'').trim(), signedStatement=String(payload?.signed_statement||'').trim();
+  const movieFinderUrl=String(payload?.moviefinder_url||'').trim(), sourceUrl=String(payload?.source_url||'').trim();
+  const originalReportId=payload?.original_report_id==null?null:Number(payload.original_report_id);
+  if(!['copyright','counter_notice'].includes(reportType))return error('Choose a valid rights report type.',422);
+  if(!workTitle||workTitle.length>180||!reporterName||reporterName.length>120||!reporterContact||reporterContact.length>254)return error('Complete the work title and reporter contact details.',422);
+  if(authorityEvidence.length<10||authorityEvidence.length>3000||signedStatement.length<20||signedStatement.length>3000||!signedStatement.toLowerCase().includes(reporterName.toLowerCase()))return error('Ownership evidence and a signed statement containing your typed name are required.',422);
+  if(movieFinderUrl.length>1000||sourceUrl.length>1000||(!movieFinderUrl&&!sourceUrl))return error('Provide at least one exact MovieFinder or original source URL.',422);
+  const validUrl=(value:string)=>{try{const u=new URL(value);return u.protocol==='https:'||u.protocol==='http:';}catch{return false;}};
+  if((movieFinderUrl&&!validUrl(movieFinderUrl))||(sourceUrl&&!validUrl(sourceUrl)))return error('Enter valid URLs.',422);
+  if(reportType==='counter_notice'&&(!Number.isInteger(originalReportId)||!originalReportId))return error('A counter-notice must reference the original report.',422);
+  if(reportType==='counter_notice'){const original=await env.DB.prepare("SELECT id FROM rights_reports WHERE id=? AND report_type='copyright'").bind(originalReportId).first<{id:number}>();if(!original)return error('The original copyright report could not be found.',404);}
+  let fileId:number|null=null,provider:string|null=null,providerItemId:string|null=null,targetType='title_listing';
+  if(movieFinderUrl){const parsed=new URL(movieFinderUrl),prefix='/api/v1/download/';if(parsed.pathname.startsWith(prefix)){const raw=parsed.pathname.slice(prefix.length);if(/^[1-9][0-9]{0,14}$/.test(raw)){fileId=Number(raw);targetType='moviefinder_file';}}}
+  if(sourceUrl){const parsed=new URL(sourceUrl),host=parsed.hostname.toLowerCase();
+    if(host==='archive.org'||host==='www.archive.org'){const parts=parsed.pathname.split('/').filter(Boolean),identifier=parts[1]||'';if((parts[0]==='details'||parts[0]==='download')&&/^[A-Za-z0-9._-]{1,200}$/.test(identifier)){provider='internet_archive';providerItemId=identifier;if(!fileId)targetType='external_source';}}
+    else if(host==='commons.wikimedia.org'){const parts=parsed.pathname.split('/').filter(Boolean),fileTitle=decodeURIComponent(parts.slice(1).join('/'));if(parts[0]==='wiki'&&/^File:[^?#]{1,200}$/i.test(fileTitle)){provider='wikimedia_commons';providerItemId=fileTitle;if(!fileId)targetType='external_source';}}
+    else if(host==='loc.gov'||host==='www.loc.gov'){provider='library_of_congress';providerItemId='www.loc.gov'+parsed.pathname.replace(/\/$/,'');if(!fileId)targetType='external_source';}
+  }
+  if(!fileId&&!providerItemId)return error('Provide an exact MovieFinder download URL or a supported Internet Archive / Wikimedia Commons source URL so the reported link can be identified.',422);
+  if(reportType==='counter_notice'&&(Number(originalTarget.file_id||0)!==Number(fileId||0)||(originalTarget.provider||null)!==provider||(originalTarget.provider_item_id||null)!==providerItemId))return error('The counter-notice target must match the original report exactly.',422);
+  const inserted=await env.DB.prepare('INSERT INTO rights_reports (report_type,original_report_id,moviefinder_url,source_url,work_title,reporter_name,reporter_contact,authority_evidence,signed_statement,target_type,provider,provider_item_id,file_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(reportType,originalReportId,movieFinderUrl||null,sourceUrl||null,workTitle,reporterName,reporterContact,authorityEvidence,signedStatement,targetType,provider,providerItemId,fileId).run();
+  const id=Number(inserted.meta?.last_row_id||0);if(!id)return error('The report could not be saved. Please try again.',500);
+  await env.DB.prepare("INSERT INTO rights_report_events (report_id,event_type,previous_status,new_status,reviewer,notes) VALUES (?,'submitted',NULL,'pending',?,?)").bind(id,reporterName,'Public '+reportType.replace('_',' ')+' submitted.').run();
+  return json({status:'received',id,reference:'RR-'+String(id).padStart(6,'0'),message:'Your rights report has been received.'},201);
+}
+async function adminRightsReports(request:Request,env:Env):Promise<Response>{
+  if(request.method==='GET'){
+    const rows=await env.DB.prepare('SELECT * FROM rights_reports ORDER BY created_at DESC LIMIT 100').all<any>();
+    const ids=(rows.results||[]).map((row:any)=>Number(row.id)).filter((id:number)=>Number.isInteger(id)&&id>0);let events:any[]=[];
+    if(ids.length){const placeholders=ids.map(()=>'?').join(',');const result=await env.DB.prepare('SELECT report_id,event_type,previous_status,new_status,reviewer,notes,created_at FROM rights_report_events WHERE report_id IN ('+placeholders+') ORDER BY created_at DESC LIMIT 500').bind(...ids).all<any>();events=result.results||[];}
+    const byReport=new Map<number,any[]>();for(const event of events){const key=Number(event.report_id);if(!byReport.has(key))byReport.set(key,[]);byReport.get(key)!.push(event);}
+    return json((rows.results||[]).map((row:any)=>({...row,reference:'RR-'+String(row.id).padStart(6,'0'),events:byReport.get(Number(row.id))||[]})));
+  }
+  if(request.method!=='POST')return error('Method not allowed.',405);
+  let payload:any;try{payload=await request.json();}catch{return error('Invalid JSON body.',400);}
+  const id=Number(payload?.id),action=String(payload?.action||''),reviewer=String(payload?.reviewer||'').trim(),notes=String(payload?.notes||'').trim();
+  if(!Number.isInteger(id)||id<1||!['review','disable','restore','reject'].includes(action)||!reviewer||reviewer.length>120||!notes||notes.length>2000)return error('A valid report, action, reviewer and decision notes are required.',422);
+  const report=await env.DB.prepare('SELECT * FROM rights_reports WHERE id=?').bind(id).first<any>();if(!report)return error('Rights report not found.',404);
+  const previous=String(report.status);let next=previous;
+  if(action==='disable'&&['rejected','restored'].includes(previous))return error('This report is closed and cannot be disabled again.',409);
+  if(action==='reject'&&previous==='disabled')return error('Restore the link before rejecting a disabled report.',409);
+  if(action==='review'){if(previous==='pending')next='under_review';}
+  if(action==='disable'){
+    if(report.report_type==='counter_notice')return error('A counter-notice cannot disable a link. Review it as a request to restore the original report.',409);
+    if(report.file_id)await env.DB.prepare('UPDATE approved_media_files SET disabled_at=CURRENT_TIMESTAMP WHERE id=?').bind(report.file_id).run();
+    if(report.provider&&report.provider_item_id)await env.DB.prepare('INSERT INTO rights_source_blocks (report_id,provider,provider_item_id,active) VALUES (?,?,?,1) ON CONFLICT(report_id,provider,provider_item_id) DO UPDATE SET active=1').bind(id,report.provider,report.provider_item_id).run();
+    if(!report.file_id&&!report.provider_item_id)return error('This report has no actionable file or provider target. Supply an exact MovieFinder download URL or supported provider URL.',409);
+    next='disabled';
+  }
+  if(action==='restore'){
+    if(report.report_type==='counter_notice'){
+      const original=await env.DB.prepare("SELECT * FROM rights_reports WHERE id=? AND report_type='copyright'").bind(report.original_report_id).first<any>();
+      if(!original||original.status!=='disabled')return error('The linked original report is not currently disabled.',409);
+      await env.DB.prepare('UPDATE rights_source_blocks SET active=0 WHERE report_id=?').bind(original.id).run();
+      if(original.file_id){const other=await env.DB.prepare("SELECT id FROM rights_reports WHERE id<>? AND file_id=? AND status='disabled' LIMIT 1").bind(original.id,original.file_id).first<{id:number}>();if(!other)await env.DB.prepare('UPDATE approved_media_files SET disabled_at=NULL WHERE id=?').bind(original.file_id).run();}
+      await env.DB.prepare("UPDATE rights_reports SET status='restored',reviewer_notes=?,action_taken='counter_notice_restore',updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(notes,original.id).run();
+      await env.DB.prepare("INSERT INTO rights_report_events (report_id,event_type,previous_status,new_status,reviewer,notes) VALUES (?,'counter_notice_restore','disabled','restored',?,?)").bind(original.id,reviewer,'Restored after counter-notice #'+id+': '+notes).run();
+      next='restored';
+    } else {
+      if(previous!=='disabled')return error('Only a disabled report can be restored.',409);
+      await env.DB.prepare('UPDATE rights_source_blocks SET active=0 WHERE report_id=?').bind(id).run();
+      if(report.file_id){const other=await env.DB.prepare("SELECT id FROM rights_reports WHERE id<>? AND file_id=? AND status='disabled' LIMIT 1").bind(id,report.file_id).first<{id:number}>();if(!other)await env.DB.prepare('UPDATE approved_media_files SET disabled_at=NULL WHERE id=?').bind(report.file_id).run();}
+      next='restored';
+    }
+  }
+  if(action==='reject')next='rejected';
+  await env.DB.prepare('UPDATE rights_reports SET status=?,reviewer_notes=?,action_taken=?,updated_at=CURRENT_TIMESTAMP WHERE id=?').bind(next,notes,action,id).run();
+  await env.DB.prepare('INSERT INTO rights_report_events (report_id,event_type,previous_status,new_status,reviewer,notes) VALUES (?,?,?,?,?,?)').bind(id,action,previous,next,reviewer,notes).run();
+  return json({success:true,status:next});
 }
 async function submitFeedback(request: Request, env: Env): Promise<Response> {
   let payload: any;
@@ -1707,7 +1791,7 @@ async function discoverHome(env:Env):Promise<Response> {
     fetchDiscoverTMDB('discover/tv',env,'tv'),
     fetchDiscoverPopular(env),
     searchAniListAnime(animeUrl).then(async response=>{if(!response.ok)throw new Error('AniList unavailable');const data=await response.json() as any;return Array.isArray(data.results)?data.results:[];}),
-    env.DB.prepare("SELECT r.id AS review_id, r.source, r.identifier, r.media_type, r.provider, r.external_id, r.episode_label, r.evidence_json, r.created_at, f.id AS file_id, f.filename, f.format, f.size_bytes, f.episode_label AS file_episode_label FROM rights_reviews r JOIN approved_media_files f ON f.review_id=r.id WHERE r.source='internet_archive' AND r.review_status='approved' AND r.availability_status='free_verified' ORDER BY r.created_at DESC LIMIT 120").all<any>(),
+    env.DB.prepare("SELECT r.id AS review_id, r.source, r.identifier, r.media_type, r.provider, r.external_id, r.episode_label, r.evidence_json, r.created_at, f.id AS file_id, f.filename, f.format, f.size_bytes, f.episode_label AS file_episode_label FROM rights_reviews r JOIN approved_media_files f ON f.review_id=r.id WHERE r.source='internet_archive' AND r.review_status='approved' AND r.availability_status='free_verified' AND f.disabled_at IS NULL AND NOT EXISTS (SELECT 1 FROM rights_source_blocks b WHERE b.provider='internet_archive' AND b.provider_item_id=r.identifier AND b.active=1) ORDER BY r.created_at DESC LIMIT 120").all<any>(),
   ]);
   const verifiedMovies: Array<DiscoverTitle & {added_at:string}> = [];
   const verifiedAnime: Array<DiscoverTitle & {added_at:string;files:any[];anilist_id:number}> = [];
@@ -1741,7 +1825,7 @@ async function discoverHome(env:Env):Promise<Response> {
 async function verifiedAnimeFiles(url: URL, env: Env): Promise<Response> {
   const externalId = (url.searchParams.get('external_id') || '').trim();
   if (externalId && !/^[1-9][0-9]{0,9}$/.test(externalId)) return error('Enter a valid AniList ID.', 422);
-  const rows = await env.DB.prepare("SELECT r.id AS review_id, r.identifier, r.external_id, r.episode_label, r.evidence_json, r.created_at, f.id AS file_id, f.filename, f.format, f.size_bytes, f.episode_label AS file_episode_label FROM rights_reviews r JOIN approved_media_files f ON f.review_id=r.id WHERE r.source='internet_archive' AND r.media_type='anime' AND r.provider='anilist' AND r.review_status='approved' AND r.availability_status='free_verified' AND (?='' OR r.external_id=?) ORDER BY r.created_at DESC, f.id ASC LIMIT 200")
+  const rows = await env.DB.prepare("SELECT r.id AS review_id, r.identifier, r.external_id, r.episode_label, r.evidence_json, r.created_at, f.id AS file_id, f.filename, f.format, f.size_bytes, f.episode_label AS file_episode_label FROM rights_reviews r JOIN approved_media_files f ON f.review_id=r.id WHERE r.source='internet_archive' AND r.media_type='anime' AND r.provider='anilist' AND r.review_status='approved' AND r.availability_status='free_verified' AND f.disabled_at IS NULL AND NOT EXISTS (SELECT 1 FROM rights_source_blocks b WHERE b.provider='internet_archive' AND b.provider_item_id=r.identifier AND b.active=1) AND (?='' OR r.external_id=?) ORDER BY r.created_at DESC, f.id ASC LIMIT 200")
     .bind(externalId, externalId).all<any>();
   const grouped = new Map<string, any>();
   for (const row of rows.results || []) {
@@ -1768,12 +1852,12 @@ async function verifiedAnimeFiles(url: URL, env: Env): Promise<Response> {
   return json({ results: Array.from(grouped.values()) });
 }
 async function downloadApprovedFile(fileId: number, env: Env): Promise<Response> {
-  const row = await env.DB.prepare("SELECT f.id, f.filename, r.identifier FROM approved_media_files f JOIN rights_reviews r ON r.id=f.review_id WHERE f.id=? AND r.source='internet_archive' AND r.review_status='approved' AND r.availability_status='free_verified'")
+  const row = await env.DB.prepare("SELECT f.id, f.filename, r.identifier FROM approved_media_files f JOIN rights_reviews r ON r.id=f.review_id WHERE f.id=? AND f.disabled_at IS NULL AND r.source='internet_archive' AND r.review_status='approved' AND r.availability_status='free_verified' AND NOT EXISTS (SELECT 1 FROM rights_source_blocks b WHERE b.provider='internet_archive' AND b.provider_item_id=r.identifier AND b.active=1)")
     .bind(fileId).first<{id:number;filename:string;identifier:string}>();
   if (!row) return error('This file has not been approved for direct download.', 404);
   const destination = archiveDownloadUrl(row.identifier, row.filename);
   if (!destination) return error('The approved file path is invalid. Contact the MovieFinder team.', 409);
-  const updated = await env.DB.prepare("UPDATE approved_media_files SET download_count=download_count+1 WHERE id=? AND EXISTS (SELECT 1 FROM rights_reviews r WHERE r.id=approved_media_files.review_id AND r.source='internet_archive' AND r.review_status='approved' AND r.availability_status='free_verified')")
+  const updated = await env.DB.prepare("UPDATE approved_media_files SET download_count=download_count+1 WHERE id=? AND EXISTS (SELECT 1 FROM rights_reviews r WHERE r.id=approved_media_files.review_id AND r.source='internet_archive' AND r.review_status='approved' AND r.availability_status='free_verified' AND approved_media_files.disabled_at IS NULL AND NOT EXISTS (SELECT 1 FROM rights_source_blocks b WHERE b.provider='internet_archive' AND b.provider_item_id=r.identifier AND b.active=1))")
     .bind(fileId).run();
   if (Number(updated.meta?.changes || 0) !== 1) return error('This file is no longer approved for direct download.', 404);
   return new Response(null, { status: 302, headers: { Location: destination, ...SECURITY_HEADERS, 'Cache-Control': 'no-store' } });
@@ -1787,7 +1871,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       : url.pathname === "/api/v1/subtitles/search" ? "downloads"
       : url.pathname === "/api/v1/subtitles/download" ? "downloads"
       : url.pathname === "/api/v1/analytics/events" ? "analytics"
-      : url.pathname === "/api/v1/feedback" ? "feedback"
+      : url.pathname === "/api/v1/feedback" || url.pathname === "/api/v1/rights-reports" ? "feedback"
       : url.pathname === "/api/v1/sponsors/active" ? "sponsors"
       : url.pathname === "/api/v1/donations/initialize" ? "donations"
       : url.pathname === "/api/v1/donations/verify" ? "donationVerify"
@@ -1809,6 +1893,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
     if (url.pathname === "/api/v1/subtitles/download" && request.method === "POST") return createSubtitleDownload(request, env);
     if (url.pathname === "/api/v1/analytics/events" && request.method === "POST") return analytics(request, env);
     if (url.pathname === "/api/v1/feedback" && request.method === "POST") return submitFeedback(request, env);
+    if (url.pathname === "/api/v1/rights-reports" && request.method === "POST") return submitRightsReport(request, env);
     if (url.pathname === "/api/v1/donations/initialize" && request.method === "POST") return initializeDonation(request, env);
     if (url.pathname === "/api/v1/donations/verify" && request.method === "POST") return verifyDonation(request, env);
     if (url.pathname === "/api/v1/payments/paystack/webhook" && request.method === "POST") return paystackWebhook(request, env);
@@ -1819,7 +1904,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
     if (url.pathname === "/api/v1/admin/auth/logout" && request.method === "POST") return endAdminSession(request, env);
     const adminRoute = url.pathname === "/api/v1/admin/sponsors" || url.pathname === "/api/v1/admin/security" ||
       url.pathname === "/api/v1/admin/analytics" || url.pathname === "/api/v1/admin/reports" || url.pathname === "/api/v1/admin/rights-reviews" ||
-      url.pathname === "/api/v1/admin/feedback";
+      url.pathname === "/api/v1/admin/feedback" || url.pathname === "/api/v1/admin/rights-reports";
     if (adminRoute) {
       if (oauthEnabled(env) && ["POST","DELETE","PUT","PATCH"].includes(request.method) && !validAdminOrigin(request, env)) return error("Invalid request origin.", 403);
       if (!oauthEnabled(env)) return error("GitHub administrator access is not configured.", 503);
@@ -1829,6 +1914,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (url.pathname === "/api/v1/admin/analytics" && request.method === "GET") return adminAnalytics(env);
       if (url.pathname === "/api/v1/admin/reports" && request.method === "GET") return adminReports(env);
       if (url.pathname === "/api/v1/admin/feedback" && request.method === "GET") return adminFeedback(env);
+      if (url.pathname === "/api/v1/admin/rights-reports" && ["GET","POST"].includes(request.method)) return adminRightsReports(request, env);
       if (url.pathname === "/api/v1/admin/rights-reviews" && ["GET","POST"].includes(request.method)) return rightsReviews(request, env);
       return error("Method not allowed.", 405);
     }
