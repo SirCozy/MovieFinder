@@ -147,7 +147,7 @@ test("catalog uses TMDB for both movie and TV search when the secret is configur
   const requests = [];
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(String(input));
-    requests.push({ url, authorization: new Headers(init.headers).get("Authorization") });
+    requests.push({ url, authorization: new Headers(init.headers).get("Authorization"), signal: init.signal });
     const tv = url.pathname.endsWith("/search/tv");
     return new Response(JSON.stringify({
       page: 1,
@@ -174,7 +174,9 @@ test("catalog uses TMDB for both movie and TV search when the secret is configur
       assert.equal(payload.results[0].title, expectedTitle);
       assert.equal(payload.results[0].source, "tmdb");
       assert.ok(payload.results[0].poster_url.startsWith("https://image.tmdb.org/t/p/w500/"));
-      assert.ok(requests.some(request => request.url.pathname === path && request.authorization === "Bearer test-bearer-token"));
+      const request = requests.find(item => item.url.pathname === path && item.authorization === "Bearer test-bearer-token");
+      assert.ok(request);
+      assert.ok(request.signal instanceof AbortSignal, "TMDB requests must have an explicit timeout signal");
     }
   } finally { globalThis.fetch = originalFetch; }
 });
@@ -697,7 +699,7 @@ test("Archive candidates survive a missing approved-file table and expose partia
 
 test("Archive metadata failures are visible as partial results instead of a false empty search", async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (input) => {
+  globalThis.fetch = async (input, init = {}) => {
     const url = new URL(String(input));
     if (url.hostname === "archive.org" && url.pathname === "/advancedsearch.php") {
       return new Response(JSON.stringify({ response: { docs: [{
@@ -706,7 +708,10 @@ test("Archive metadata failures are visible as partial results instead of a fals
         year: "1968",
       }] } }), { status: 200 });
     }
-    if (url.hostname === "archive.org" && url.pathname.startsWith("/metadata/")) throw new Error("upstream timeout");
+    if (url.hostname === "archive.org" && url.pathname.startsWith("/metadata/")) {
+      assert.ok(init.signal instanceof AbortSignal, "each Archive metadata request must have its own timeout signal");
+      throw new Error("upstream timeout");
+    }
     if (url.hostname === "www.loc.gov" || url.hostname === "commons.wikimedia.org") throw new Error("provider unavailable");
     throw new Error("Unexpected provider URL: " + url.href);
   };
