@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { evaluateTerritoryEligibility } from "./rights-eligibility.ts";
 import worker, {
   safeEqual,
   safeVideoFiles,
@@ -756,7 +757,6 @@ test("public-domain registry file verifier rejects undersized, unsupported and u
   assert.equal(verifyRegistryFileIdentity({ ...base, size_bytes: 850 * 1024 * 1024, runtime_seconds: 30 }).reason_code, "identity_unverified");
 });
 
-import { evaluateTerritoryEligibility } from "./rights-eligibility.ts";
 
 test("Nigeria audiovisual rule uses 50 years after the end of the authorized-publication year", () => {
   const rule = { territory: "NG", work_category: "audiovisual", term_years: 50, counting_basis: "authorized_publication_or_creation_if_unpublished", legal_basis: "Copyright Act 2022 s19(1)(c)", source_url: "https://www.copyright.gov.ng/CopyrightAct/CopyrightAct2023FinalPublication1.pdf" };
