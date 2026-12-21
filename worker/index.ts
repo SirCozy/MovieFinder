@@ -189,6 +189,13 @@ export function safeVideoFiles(files: unknown[]): Array<{name:string;format:stri
   }
   return found;
 }
+export function archiveDownloadUrl(identifier: string, filename: string): string | null {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(identifier)) return null;
+  if (!filename || filename.length > 500 || filename.startsWith("/") || filename.includes("\\") || /[\u0000-\u001f\u007f]/.test(filename)) return null;
+  const segments = filename.split("/");
+  if (segments.some(segment => !segment || segment === "." || segment === ".." || segment.length > 180)) return null;
+  return "https://archive.org/download/" + encodeURIComponent(identifier) + "/" + segments.map(encodeURIComponent).join("/");
+}
 export function evaluateRights(evidence: Record<string, unknown>) {
   if (evidence.rejected === true) {
     return { availability_status: "no_verified_free_source", license_review_status: "rejected", missing_evidence: [] as string[] };
@@ -1339,29 +1346,61 @@ async function adminAnalytics(env: Env) {
 }
 async function rightsReviews(request: Request, env: Env) {
   if (request.method === "GET") {
-    const rows = await env.DB.prepare("SELECT source, identifier, review_status, availability_status, evidence_json, created_at FROM rights_reviews ORDER BY created_at DESC LIMIT 200").all();
+    const rows = await env.DB.prepare("SELECT id, source, identifier, media_type, provider, external_id, episode_label, review_status, availability_status, evidence_json, created_at FROM rights_reviews ORDER BY created_at DESC LIMIT 200").all();
     return json(rows.results || []);
   }
   let payload: any;
   try { payload = await request.json(); } catch { return error("Invalid JSON body.", 400); }
   const source = String(payload?.source || "").trim();
   const identifier = String(payload?.identifier || "").trim();
+  const mediaType = ["movie", "tv", "anime"].includes(payload?.media_type) ? payload.media_type : "movie";
+  const provider = payload?.provider == null || payload.provider === "" ? null : String(payload.provider).trim().toLowerCase();
+  const externalId = payload?.external_id == null || payload.external_id === "" ? null : String(payload.external_id).trim();
+  const episodeLabel = payload?.episode_label == null || payload.episode_label === "" ? null : String(payload.episode_label).trim().slice(0, 80);
   const evidence = payload?.evidence;
-  if (!source || source.length > 80 || !identifier || identifier.length > 200 || !evidence || typeof evidence !== "object" || Array.isArray(evidence)) {
-    return error("Invalid rights-review payload.", 422);
+  if (source !== "internet_archive" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(identifier) ||
+      !evidence || typeof evidence !== "object" || Array.isArray(evidence)) {
+    return error("Enter a valid Internet Archive identifier and rights-review payload.", 422);
   }
+  if (mediaType === "anime" && (provider !== "anilist" || !externalId || !/^[1-9][0-9]{0,9}$/.test(externalId))) {
+    return error("Anime approvals require an AniList provider and valid AniList ID.", 422);
+  }
+  if ((mediaType === "movie" || mediaType === "tv") && provider && provider !== "tmdb") {
+    return error("Movie and TV approvals must use TMDB metadata IDs.", 422);
+  }
+  if (provider && (!externalId || externalId.length > 80)) return error("A valid external metadata ID is required for the selected provider.", 422);
+  const title = String(evidence.title || evidence.work_title || "").trim();
+  if (!title || title.length > 180) return error("A title is required for every rights review.", 422);
+  const filenames = Array.isArray(evidence.approved_file_names)
+    ? Array.from(new Set(evidence.approved_file_names.filter((name: unknown): name is string => typeof name === "string").map((name: string) => name.trim()).filter(Boolean)))
+    : [];
+  if (filenames.some(name => !archiveDownloadUrl(identifier, name))) return error("One or more approved filenames contain an invalid Archive path.", 422);
   const result = evaluateRights(evidence);
-  await env.DB.prepare(`INSERT INTO rights_reviews (source, identifier, review_status, availability_status, evidence_json)
-    VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(source, identifier) DO UPDATE SET
-      review_status=excluded.review_status,
-      availability_status=excluded.availability_status,
-      evidence_json=excluded.evidence_json,
-      created_at=CURRENT_TIMESTAMP`)
-    .bind(source, identifier, result.license_review_status, result.availability_status, JSON.stringify(evidence)).run();
-  return json({ source, identifier, ...result });
+  if (result.availability_status === "free_verified" && !filenames.length) {
+    result.availability_status = "no_verified_free_source";
+    result.license_review_status = "candidate_requires_human_review";
+    result.missing_evidence.push("approved_file_names");
+  }
+  await env.DB.prepare("INSERT INTO rights_reviews (source, identifier, review_status, availability_status, evidence_json, media_type, provider, external_id, episode_label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source, identifier) DO UPDATE SET review_status=excluded.review_status, availability_status=excluded.availability_status, evidence_json=excluded.evidence_json, media_type=excluded.media_type, provider=excluded.provider, external_id=excluded.external_id, episode_label=excluded.episode_label, created_at=CURRENT_TIMESTAMP")
+    .bind(source, identifier, result.license_review_status, result.availability_status, JSON.stringify(evidence), mediaType, provider, externalId, episodeLabel).run();
+  const review = await env.DB.prepare("SELECT id FROM rights_reviews WHERE source=? AND identifier=?").bind(source, identifier).first<{id:number}>();
+  if (!review?.id) return error("The rights review could not be saved.", 500);
+  const statements = [env.DB.prepare("DELETE FROM approved_media_files WHERE review_id=?").bind(review.id)];
+  if (result.availability_status === "free_verified") {
+    for (const filename of filenames) {
+      const format = filename.split(".").pop()?.toLowerCase() || null;
+      const metadata = Array.isArray(evidence.approved_files) ? evidence.approved_files.find((file: any) => file && file.filename === filename) : null;
+      const size = Number(metadata?.size_bytes);
+      const checksum = typeof metadata?.checksum === "string" ? metadata.checksum.trim().slice(0, 128) : null;
+      statements.push(env.DB.prepare("INSERT INTO approved_media_files (review_id, filename, format, size_bytes, checksum, episode_label) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(review.id, filename, format, Number.isSafeInteger(size) && size > 0 ? size : null, checksum,
+          typeof metadata?.episode_label === "string" ? metadata.episode_label.slice(0, 80) : episodeLabel));
+    }
+  }
+  await env.DB.batch(statements);
+  return json({ source, identifier, review_id: review.id, media_type: mediaType, provider, external_id: externalId,
+    approved_file_count: result.availability_status === "free_verified" ? filenames.length : 0, ...result });
 }
-
 function safeHttpsUrl(value: unknown): string | null {
   try {
     const parsed = new URL(String(value || ""));
