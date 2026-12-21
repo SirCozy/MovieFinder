@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { evaluateTerritoryEligibility } from "./rights-eligibility.ts";
 import worker, {
   safeEqual,
   safeVideoFiles,
@@ -754,4 +755,100 @@ test("public-domain registry file verifier rejects undersized, unsupported and u
   assert.equal(verifyRegistryFileIdentity({ ...base, size_bytes: 2 * 1024 * 1024 }).reason_code, "size_below_threshold");
   assert.equal(verifyRegistryFileIdentity({ ...base, filename: "notld.exe", size_bytes: 850 * 1024 * 1024 }).reason_code, "unsupported_container");
   assert.equal(verifyRegistryFileIdentity({ ...base, size_bytes: 850 * 1024 * 1024, runtime_seconds: 30 }).reason_code, "identity_unverified");
+});
+
+
+test("Nigeria audiovisual rule uses 50 years after the end of the authorized-publication year", () => {
+  const rule = { territory: "NG", work_category: "audiovisual", term_years: 50, counting_basis: "authorized_publication_or_creation_if_unpublished", legal_basis: "Copyright Act 2022 s19(1)(c)", source_url: "https://www.copyright.gov.ng/CopyrightAct/CopyrightAct2023FinalPublication1.pdf" };
+  const common = { territory: "NG", workCategory: "audiovisual", currentYear: 2026, rule, originalWorkVerified: true, publicationAuthorized: true };
+  assert.equal(evaluateTerritoryEligibility({ ...common, firstAuthorizedPublicationYear: 1975 }).status, "eligible_candidate");
+  assert.equal(evaluateTerritoryEligibility({ ...common, firstAuthorizedPublicationYear: 1976 }).status, "protected_term");
+  assert.equal(evaluateTerritoryEligibility({ ...common, firstAuthorizedPublicationYear: 1975 }).latest_eligible_year, 1975);
+});
+
+test("Nigeria rule requires evidence of authorized publication or unpublished creation", () => {
+  const rule = { territory: "NG", work_category: "audiovisual", term_years: 50, counting_basis: "authorized_publication_or_creation_if_unpublished", legal_basis: "Copyright Act 2022 s19(1)(c)", source_url: "https://www.copyright.gov.ng/CopyrightAct/CopyrightAct2023FinalPublication1.pdf" };
+  const base = { territory: "NG", workCategory: "audiovisual", currentYear: 2026, rule, originalWorkVerified: true };
+  assert.equal(evaluateTerritoryEligibility({ ...base, candidateReleaseYear: 1968 }).status, "evidence_required");
+  assert.equal(evaluateTerritoryEligibility({ ...base, notMadePublicWithinTerm: true, creationYear: 1975 }).status, "eligible_candidate");
+  assert.equal(evaluateTerritoryEligibility({ ...base, firstAuthorizedPublicationYear: 1975, publicationAuthorized: false }).status, "evidence_required");
+  assert.equal(evaluateTerritoryEligibility({ ...base, firstAuthorizedPublicationYear: 1975, publicationAuthorized: true, originalWorkVerified: false }).reason_code, "original_work_not_verified");
+});
+
+test("territory eligibility is unsupported outside a configured territory and never grants a file", () => {
+  const rule = { territory: "NG", work_category: "audiovisual", term_years: 50, counting_basis: "authorized_publication_or_creation_if_unpublished", legal_basis: "Copyright Act 2022 s19(1)(c)", source_url: "https://www.copyright.gov.ng/CopyrightAct/CopyrightAct2023FinalPublication1.pdf" };
+  const result = evaluateTerritoryEligibility({ territory: "US", workCategory: "audiovisual", currentYear: 2026, rule, originalWorkVerified: true, neverPublished: true, creationYear: 1900 });
+  assert.equal(result.status, "unsupported_rule");
+  assert.equal("download_url" in result, false);
+  assert.equal("approved" in result, false);
+});
+
+
+test("Nigeria territory eligibility is surfaced as a screening hint and never approves an Archive file", async () => {
+  const originalFetch = globalThis.fetch;
+  const writes = [];
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    if (url.hostname === "archive.org" && url.pathname === "/advancedsearch.php") {
+      return new Response(JSON.stringify({ response: { docs: [{
+        identifier: "old-film-ng-eligibility-test",
+        title: "Old Film",
+        year: "1968",
+        collection: ["feature_films"],
+      }] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url.hostname === "archive.org" && url.pathname.startsWith("/metadata/")) {
+      return new Response(JSON.stringify({ metadata: { runtime: "90 min" }, files: [
+        { name: "old-film.mp4", format: "MPEG4", size: "850000000" },
+      ] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    throw new Error("Unexpected provider URL: " + url.href);
+  };
+  const db = {
+    prepare(sql) {
+      let values = [];
+      return {
+        bind(...args) { values = args; return this; },
+        async first() {
+          if (sql.includes("SELECT request_count FROM api_rate_limits")) return { request_count: 1 };
+          if (sql.includes("FROM rights_registry")) return null;
+          if (sql.includes("FROM rights_eligibility_rules")) return {
+            territory: "NG", work_category: "audiovisual", term_years: 50,
+            counting_basis: "authorized_publication_or_creation_if_unpublished",
+            legal_basis: "Copyright Act 2022 s19(1)(c)",
+            source_url: "https://www.copyright.gov.ng/CopyrightAct/CopyrightAct2023FinalPublication1.pdf",
+          };
+          return null;
+        },
+        async all() { return { results: [] }; },
+        async run() { writes.push({ sql, values }); return { success: true, meta: { changes: 1 } }; },
+      };
+    },
+  };
+  try {
+    const response = await worker.fetch(new Request(
+      "https://example.test/api/v1/download-candidates?query=Old%20Film&year=1968&type=movie&external_id=103",
+      { headers: { "CF-IPCountry": "NG", "CF-Connecting-IP": "192.0.2.77" } },
+    ), { DB: db });
+    const payload = await response.json();
+    assert.equal(response.status, 200);
+    const candidate = payload.results.find(item => item.identifier === "old-film-ng-eligibility-test");
+    assert.ok(candidate);
+    assert.equal(candidate.territory_eligibility.status, "evidence_required");
+    assert.equal(candidate.territory_eligibility.candidate_year_screen, "at_or_before_cutoff");
+    assert.equal(candidate.approved, false);
+    assert.equal(candidate.files[0].download_url, null);
+    assert.equal(writes.some(item => /INSERT INTO rights_reviews|INSERT INTO approved_media_files/i.test(item.sql)), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("missing or invalid Archive years never produce a positive cutoff hint", () => {
+  const rule = { territory: "NG", work_category: "audiovisual", term_years: 50, counting_basis: "authorized_publication_or_creation_if_unpublished", legal_basis: "Copyright Act 2022 s19(1)(c)", source_url: "https://www.copyright.gov.ng/CopyrightAct/CopyrightAct2023FinalPublication1.pdf" };
+  const base = { territory: "NG", workCategory: "audiovisual", currentYear: 2026, rule, originalWorkVerified: false };
+  assert.equal(evaluateTerritoryEligibility({ ...base, candidateReleaseYear: null }).candidate_year_screen, "not_available");
+  assert.equal(evaluateTerritoryEligibility({ ...base, candidateReleaseYear: "" }).candidate_year_screen, "not_available");
+  assert.equal(evaluateTerritoryEligibility({ ...base, candidateReleaseYear: 0 }).candidate_year_screen, "not_available");
+  assert.equal(evaluateTerritoryEligibility({ ...base, candidateReleaseYear: 2030 }).candidate_year_screen, "not_available");
 });
