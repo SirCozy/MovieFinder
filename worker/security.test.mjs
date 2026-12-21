@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { evaluateTerritoryEligibility } from "./rights-eligibility.ts";
+import { classifyCreativeCommonsUrl, evaluateCreativeCommonsEvidence, inspectDerivativeOrRemaster } from "./file-rights.ts";
 import worker, {
   safeEqual,
   safeVideoFiles,
@@ -851,4 +852,105 @@ test("missing or invalid Archive years never produce a positive cutoff hint", ()
   assert.equal(evaluateTerritoryEligibility({ ...base, candidateReleaseYear: "" }).candidate_year_screen, "not_available");
   assert.equal(evaluateTerritoryEligibility({ ...base, candidateReleaseYear: 0 }).candidate_year_screen, "not_available");
   assert.equal(evaluateTerritoryEligibility({ ...base, candidateReleaseYear: 2030 }).candidate_year_screen, "not_available");
+});
+
+
+test("only canonical CC0 1.0 and CC BY 4.0 URLs are accepted as supported licenses", () => {
+  assert.equal(classifyCreativeCommonsUrl("https://creativecommons.org/publicdomain/zero/1.0/").kind, "cc0");
+  assert.equal(classifyCreativeCommonsUrl("https://creativecommons.org/licenses/by/4.0/").kind, "cc_by_4_0");
+  assert.equal(classifyCreativeCommonsUrl("https://creativecommons.org/licenses/by-nc/4.0/").kind, "unsupported");
+  assert.equal(classifyCreativeCommonsUrl("https://creativecommons.org/publicdomain/mark/1.0/").kind, "public_domain_mark");
+});
+
+test("CC0 requires licensor authority and file-specific permission evidence", () => {
+  const base = {
+    license_url: "https://creativecommons.org/publicdomain/zero/1.0/",
+    licensor_name: "Example Rights Holder",
+    licensor_authority_url: "https://studio.example/rights",
+    licensor_authority_verified: true,
+    rights_confirmed: true,
+    license_applies_to_file: true,
+  };
+  assert.equal(evaluateCreativeCommonsEvidence(base).status, "verified_candidate");
+  assert.equal(evaluateCreativeCommonsEvidence({ ...base, licensor_authority_verified: false }).status, "evidence_required");
+});
+
+test("CC BY 4.0 requires complete attribution metadata", () => {
+  const base = {
+    license_url: "https://creativecommons.org/licenses/by/4.0/",
+    licensor_name: "Example Rights Holder",
+    licensor_authority_url: "https://studio.example/rights",
+    licensor_authority_verified: true,
+    rights_confirmed: true,
+    license_applies_to_file: true,
+    creator: "Jane Creator",
+    attribution_title: "Example Film",
+    attribution_source_url: "https://archive.org/details/example-film",
+    attribution_changes: "No changes made",
+    attribution_reviewed: true,
+  };
+  const approved = evaluateCreativeCommonsEvidence(base);
+  assert.equal(approved.status, "verified_candidate");
+  assert.deepEqual(approved.attribution, {
+    title: "Example Film", creator: "Jane Creator",
+    source_url: "https://archive.org/details/example-film",
+    license_url: "https://creativecommons.org/licenses/by/4.0/",
+    changes: "No changes made",
+  });
+  assert.equal(evaluateCreativeCommonsEvidence({ ...base, creator: "" }).status, "evidence_required");
+});
+
+test("Public Domain Mark is only a supporting hint, never a license", () => {
+  const result = evaluateCreativeCommonsEvidence({
+    license_url: "https://creativecommons.org/publicdomain/mark/1.0/",
+    rights_confirmed: true,
+    license_applies_to_file: true,
+  });
+  assert.equal(result.status, "supporting_hint");
+  assert.equal(result.license_type, "public_domain_mark");
+  assert.ok(result.missing_evidence.includes("independent_public_domain_or_rightsholder_basis"));
+});
+
+test("derivative and remaster screening flags altered copies but leaves clean originals alone", () => {
+  assert.equal(inspectDerivativeOrRemaster({ filename: "film-4k-remastered.mp4" }).reason_code, "derivative_or_remaster");
+  assert.equal(inspectDerivativeOrRemaster({ filename: "film-dubbed.mp4" }).reason_code, "derivative_or_remaster");
+  assert.equal(inspectDerivativeOrRemaster({ filename: "film-trailer.mp4" }).reason_code, "trailer_or_clip");
+  assert.equal(inspectDerivativeOrRemaster({ filename: "film-original.mp4", title: "Example Film" }).flagged, false);
+});
+
+test("rights approval requires identity evidence and authentic CC license attribution", () => {
+  const common = {
+    title: "Example Film",
+    reviewer: "reviewer",
+    rights_authority_evidence: "Rights-holder confirmation on the official studio page.",
+    file_inspection_note: "Inspected the complete original file.",
+    identity_confirmed: true,
+    identity_evidence_url: "https://catalog.example/works/example-film",
+    reviewed_at: "2026-12-21T12:00:00.000Z",
+    rights_confirmed: true,
+    license_applies_to_file: true,
+    attribution_reviewed: true,
+  };
+  const ccBy = {
+    ...common,
+    rights_basis: "cc_by_4_0",
+    license_url: "https://creativecommons.org/licenses/by/4.0/",
+    licensor_name: "Example Rights Holder",
+    licensor_authority_url: "https://studio.example/rights",
+    licensor_authority_verified: true,
+    creator: "Jane Creator",
+    attribution_title: "Example Film",
+    attribution_source_url: "https://archive.org/details/example-film",
+    attribution_changes: "No changes made",
+  };
+  assert.equal(evaluateRights(ccBy).availability_status, "free_verified");
+  assert.equal(evaluateRights({ ...ccBy, creator: "" }).availability_status, "no_verified_free_source");
+  assert.equal(evaluateRights({ ...common, rights_basis: "pdm_supporting", license_url: "https://creativecommons.org/publicdomain/mark/1.0/" }).availability_status, "no_verified_free_source");
+  assert.equal(evaluateRights({ ...common, identity_confirmed: false }).availability_status, "no_verified_free_source");
+});
+
+test("public-domain registry auto-verifier rejects remasters and dubbed copies", () => {
+  const base = { title: "Night of the Living Dead", year: "1968", candidate_title: "Night of the Living Dead", candidate_year: "1968", size_bytes: 850 * 1024 * 1024, runtime_seconds: 96 * 60 };
+  assert.equal(verifyRegistryFileIdentity({ ...base, filename: "notld-remastered.mp4" }).reason_code, "derivative_or_remaster");
+  assert.equal(verifyRegistryFileIdentity({ ...base, filename: "notld-dubbed.mp4" }).reason_code, "derivative_or_remaster");
 });
