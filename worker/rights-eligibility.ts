@@ -15,7 +15,7 @@ export type TerritoryEligibilityInput = {
   originalWorkVerified: boolean;
   firstAuthorizedPublicationYear?: number | null;
   publicationAuthorized?: boolean | null;
-  neverPublished?: boolean;
+  notMadePublicWithinTerm?: boolean;
   creationYear?: number | null;
   candidateReleaseYear?: number | null;
 };
@@ -42,7 +42,7 @@ export function evaluateTerritoryEligibility(input: TerritoryEligibilityInput) {
   if (Number.isInteger(input.firstAuthorizedPublicationYear) && input.publicationAuthorized === true) {
     basisYear = Number(input.firstAuthorizedPublicationYear);
     basis = "authorized_publication";
-  } else if (input.neverPublished === true && Number.isInteger(input.creationYear)) {
+  } else if (input.notMadePublicWithinTerm === true && Number.isInteger(input.creationYear)) {
     basisYear = Number(input.creationYear);
     basis = "creation_if_unpublished";
   } else {
