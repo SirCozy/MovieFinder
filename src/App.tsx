@@ -47,8 +47,8 @@ export default function App() {
   const [totalPages, setTotalPages] = useState(1);
   const [detailLoading, setDetailLoading] = useState(false);
   const [shareStatus, setShareStatus] = useState('');
-  const [mediaType, setMediaType] = useState<'movie' | 'tv'>(initialParams.get('type') === 'tv' ? 'tv' : 'movie');
-  const [tab, setTab] = useState('Discover');
+  const [mediaType, setMediaType] = useState<'movie' | 'tv' | 'anime'>(initialParams.get('type') === 'tv' ? 'tv' : 'movie');
+  const [tab, setTab] = useState(initialParams.get('type') === 'tv' ? 'TV Shows' : 'Movies');
   const [results, setResults] = useState<Movie[]>([]);
   const [selected, setSelected] = useState<Movie | null>(null);
   const [sourceCheck, setSourceCheck] = useState<{ title: string; provider_status?: Record<string, string>; provider_errors?: Record<string, string | null>; results: Array<{ title: string; year?: string | number | null; license_metadata?: string; license_review_status: string; availability_status: string; rights_note?: string; source?: string; files: Array<{ name: string; format: string; size_bytes: number | null; quality?: string; download_url?: string | null }>; source_page: string }> } | null>(null);
@@ -100,7 +100,7 @@ export default function App() {
       finally { setDetailLoading(false); }
     };
     void loadRoute();
-    const onPopState = () => { const params = new URLSearchParams(window.location.search); setQuery(params.get('q') || ''); setPage(Math.max(1, Math.min(500, Number(params.get('page') || 1) || 1))); setMediaType(params.get('type') === 'tv' ? 'tv' : 'movie'); void loadRoute(); };
+    const onPopState = () => { const params = new URLSearchParams(window.location.search); setQuery(params.get('q') || ''); setPage(Math.max(1, Math.min(500, Number(params.get('page') || 1) || 1))); setMediaType(params.get('type') === 'tv' ? 'tv' : 'movie'); setTab(params.get('type') === 'tv' ? 'TV Shows' : 'Movies'); void loadRoute(); };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
@@ -169,7 +169,7 @@ export default function App() {
           throw new Error(body.detail || 'Search is temporarily unavailable. Please try again.');
         }
         const data = await response.json() as SearchResponse;
-        const mapped = (data.results || []).map(item => ({
+        const mapped: Movie[] = (data.results || []).map(item => ({
           id: item.id,
           title: item.title || 'Untitled',
           year: item.release_date ? Number(item.release_date.slice(0, 4)) || null : null,
@@ -184,7 +184,7 @@ export default function App() {
           runtime: item.runtime || null,
           director: item.director || null,
           cast: Array.isArray(item.cast) ? item.cast : [],
-          mediaType: item.media_type || mediaType,
+          mediaType: item.media_type === 'tv' ? 'tv' : 'movie',
         }));
         setResults(mapped);
         setTotalPages(Math.max(1, Number(data.total_pages || 1)));
@@ -224,7 +224,7 @@ export default function App() {
     setSaved(items => removing ? items.filter(item => item.id !== movie.id) : [movie, ...items]);
   };
   const visible = tab === 'My watchlist' ? saved.filter(m => !query.trim() || m.title.toLowerCase().includes(query.trim().toLowerCase())) : results;
-  const tabs = ['Discover', 'Anime', 'My watchlist'];
+  const tabs = ['Movies', 'TV Shows', 'Anime', 'My watchlist'];
   const downloadGuide = <ol className="download-guide-steps">
     <li>On the source page, scroll past the video player and movie details to <b>Download Options</b>.</li>
     <li>If the options are hidden, tap <b>SHOW ALL</b>.</li>
@@ -233,24 +233,24 @@ export default function App() {
     <li>Wait for the download to finish, then open it from your phone's Downloads folder with a video player such as VLC.</li>
   </ol>;
 
-  if (tab === 'Anime') return <AnimeExplorer onBack={() => setTab('Discover')} />;
+  if (tab === 'Anime') return <AnimeExplorer onBack={() => {setTab('Movies');setMediaType('movie');setQuery('');}} />;
   const openDiscoveryItem = (item: DiscoveryItem) => {
-    if (item.media_type === 'anime') { setTab('Anime'); return; }
+    if (item.media_type === 'anime') { setTab('Anime'); setMediaType('anime'); return; }
     openMovie({ id: item.id, title: item.title, year: item.release_date ? Number(item.release_date.slice(0,4)) || null : null, genre: item.genre || (item.media_type === 'tv' ? 'TV show' : 'Movie'), rating: item.imdb_rating || null, poster: item.poster_url || null, artworkSource: null, summary: item.overview || 'No description is available yet.', sourceUrl: item.source_url || null, status: 'unknown', subtitles: [], runtime: null, director: null, cast: [], mediaType: item.media_type === 'tv' ? 'tv' : 'movie' });
   };
 
   return <div className="app">
-    <header><a className="brand" href="#top"><span className="mark"><Clapperboard size={20}/></span>movie<span>finder</span></a><nav>{tabs.map(t => <button className={tab === t ? 'active' : ''} key={t} onClick={() => setTab(t)}>{t}</button>)}</nav><button className="menu" onClick={() => setMenu(!menu)}><Menu/></button><button className="watch" onClick={() => setTab('My watchlist')}><Bookmark size={17}/> {saved.length}</button></header>
-    {menu && <div className="mobile-nav">{tabs.map(t => <button key={t} onClick={() => {setTab(t);setMenu(false);}}>{t}</button>)}</div>}
-    <main id="top"><section className={tab === "Discover" && query.trim().length < 2 ? "hero discover-hero" : "hero"}><div className="hero-copy"><small>PUBLIC BETA · AD-FREE MOVIE DISCOVERY</small><h1>Find the film.<br/><em>Keep the feeling.</em></h1><p>Discover movies and TV shows, and check free-source catalogues like the Internet Archive. Every download needs its own rights verification; direct downloads are not available yet.</p><div className="search"><Search/><input value={query} onChange={e => {setQuery(e.target.value);setPage(1);}} placeholder="Search movies and TV shows..." list="movie-title-suggestions" aria-label="Search movies and TV shows"/><datalist id="movie-title-suggestions">{results.slice(0, 8).map(item => <option key={item.id} value={item.title}/>)}</datalist></div><div className="media-switch" role="group" aria-label="Search category"><button className={mediaType === 'movie' ? 'selected' : ''} onClick={() => setMediaType('movie')}>Movies</button><button className={mediaType === 'tv' ? 'selected' : ''} onClick={() => setMediaType('tv')}>TV Shows</button></div><div className="quick-searches"><span>Try a title</span>{(mediaType === 'movie' ? ['Inception', 'The Matrix', 'The Dark Knight'] : ['Breaking Bad', 'The Office', 'Planet Earth']).map(title => <button key={title} onClick={() => {setTab('Discover');setQuery(title);}}>{title}</button>)}</div><div className="features"><span><Check size={14}/> Careful source checks</span><span><Bookmark size={14}/> Your watchlist, on this device</span><span><Film size={14}/> Saved watchlist</span></div></div></section>
-    {tab === "Discover" && query.trim().length < 2 && <DiscoveryHome onOpen={openDiscoveryItem} onAnime={() => setTab("Anime")} />}
-    {(query.trim().length >= 2 || tab === "My watchlist") && <section className="collection"><div className="heading"><div><small>OPEN METADATA SEARCH</small><h2>{tab === 'My watchlist' ? 'Your watchlist' : query.trim().length >= 2 ? 'Search results' : 'Find something good'}</h2><p>{query.trim().length >= 2 ? `Found ${results.length} matching ${mediaType === 'movie' ? 'movies' : 'TV shows'} for "${query.trim()}"` : 'Search a title to discover movies and television.'}</p></div></div>
+    <header><a className="brand" href="#top"><span className="mark"><Clapperboard size={20}/></span>movie<span>finder</span></a><nav>{tabs.map(t => <button className={tab === t ? 'active' : ''} key={t} onClick={() => {setTab(t);if(t==='Movies')setMediaType('movie');else if(t==='TV Shows')setMediaType('tv');else if(t==='Anime')setMediaType('anime');}}>{t}</button>)}</nav><button className="menu" onClick={() => setMenu(!menu)}><Menu/></button><button className="watch" onClick={() => setTab('My watchlist')}><Bookmark size={17}/> {saved.length}</button></header>
+    {menu && <div className="mobile-nav">{tabs.map(t => <button key={t} onClick={() => {setTab(t);if(t==='Movies')setMediaType('movie');else if(t==='TV Shows')setMediaType('tv');else if(t==='Anime')setMediaType('anime');setMenu(false);}}>{t}</button>)}</div>}
+    <main id="top"><section className={(tab === 'Movies' || tab === 'TV Shows') && query.trim().length < 2 ? "hero discover-hero" : "hero"}><div className="hero-copy"><small>PUBLIC BETA · AD-FREE MOVIE DISCOVERY</small><h1>Find the film.<br/><em>Keep the feeling.</em></h1><p>Discover movies and TV shows, and check free-source catalogues like the Internet Archive. Every download needs its own rights verification; direct downloads are not available yet.</p><div className="search"><Search/><input value={query} onChange={e => {setQuery(e.target.value);setPage(1);}} placeholder={mediaType === 'anime' ? 'Search anime...' : mediaType === 'tv' ? 'Search TV shows...' : 'Search movies...'} list="movie-title-suggestions" aria-label={mediaType === 'anime' ? 'Search anime' : mediaType === 'tv' ? 'Search TV shows' : 'Search movies'}/><datalist id="movie-title-suggestions">{results.slice(0, 8).map(item => <option key={item.id} value={item.title}/>)}</datalist></div><div className="media-switch" role="group" aria-label="Browse category"><button className={mediaType === 'movie' ? 'selected' : ''} onClick={() => {setMediaType('movie');setTab('Movies');setQuery('');}}>Movies</button><button className={mediaType === 'tv' ? 'selected' : ''} onClick={() => {setMediaType('tv');setTab('TV Shows');setQuery('');}}>TV Shows</button><button className={mediaType === 'anime' ? 'selected' : ''} onClick={() => {setMediaType('anime');setTab('Anime');setQuery('');}}>Anime</button></div><div className="quick-searches"><span>Try a title</span>{(mediaType === 'movie' ? ['Inception', 'The Matrix', 'The Dark Knight'] : mediaType === 'tv' ? ['Breaking Bad', 'The Office', 'Planet Earth'] : ['Frieren', 'Solo Leveling', 'Demon Slayer']).map(title => <button key={title} onClick={() => {setTab(mediaType === 'tv' ? 'TV Shows' : mediaType === 'anime' ? 'Anime' : 'Movies');setQuery(title);}}>{title}</button>)}</div><div className="features"><span><Check size={14}/> Careful source checks</span><span><Bookmark size={14}/> Your watchlist, on this device</span><span><Film size={14}/> Saved watchlist</span></div></div></section>
+    {(tab === 'Movies' || tab === 'TV Shows') && query.trim().length < 2 && <DiscoveryHome category={tab === 'TV Shows' ? 'tv' : 'movie'} onOpen={openDiscoveryItem} onAnime={() => {setTab('Anime');setMediaType('anime');}} />}
+    {(query.trim().length >= 2 || tab === "My watchlist") && <section className="collection"><div className="heading"><div><small>OPEN METADATA SEARCH</small><h2>{tab === 'My watchlist' ? 'Your watchlist' : query.trim().length >= 2 ? 'Search results' : 'Find something good'}</h2><p>{query.trim().length >= 2 ? `Found ${results.length} matching ${mediaType === 'movie' ? 'movies' : mediaType === 'tv' ? 'TV shows' : 'anime'} for "${query.trim()}"` : 'Search a title to discover movies and television.'}</p></div></div>
     {loading && <div className="search-state"><span className="loader"/> Searching the catalogue...</div>}
     {searchError && <div className="search-message error">{searchError}</div>}
     <div className="grid">{visible.map(m => <article className="movie" key={m.id} onClick={() => openMovie(m)}><div className="poster"><ArtworkImage src={m.poster} alt={m.title + ' artwork'} fallbackText={m.title} priority={results.indexOf(m) < 4}/><button className="save" aria-label="Save to watchlist" onClick={e => {e.stopPropagation();toggle(m);}}><Bookmark size={17} fill={saved.some(item => item.id === m.id) ? 'currentColor' : 'none'}/></button></div><h3>{m.title}</h3><p>{m.year || 'Year unavailable'} · {m.genre}</p><div className="meta"><span><Languages size={13}/> Subtitles coming later</span><b>{m.rating ? `IMDb ${m.rating}` : "Metadata"}</b></div></article>)}</div>
-    {!loading && !searchError && query.trim().length < 2 && tab !== 'My watchlist' && <div className="empty"><Search/><h3>Search movies or TV shows</h3><p>Enter at least two characters to search the open catalogue.</p></div>}
-    {!loading && !searchError && tab === 'Discover' && query.trim().length >= 2 && totalPages > 1 && <div className="pagination"><button disabled={page <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}>Previous</button><span>Page {page} of {totalPages}</span><button disabled={page >= totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}>Next</button></div>}
-    {!loading && !searchError && query.trim().length >= 2 && visible.length === 0 && <div className="empty"><Film/><h3>{tab === 'My watchlist' ? 'Nothing saved from this search' : 'No matching titles found'}</h3><p>Try another title or switch between Movies and TV Shows.</p></div>}
+    {!loading && !searchError && query.trim().length < 2 && tab !== 'My watchlist' && <div className="empty"><Search/><h3>Search {mediaType === 'tv' ? 'TV shows' : mediaType === 'anime' ? 'anime' : 'movies'}</h3><p>Enter at least two characters to search the open catalogue.</p></div>}
+    {!loading && !searchError && (tab === 'Movies' || tab === 'TV Shows') && query.trim().length >= 2 && totalPages > 1 && <div className="pagination"><button disabled={page <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}>Previous</button><span>Page {page} of {totalPages}</span><button disabled={page >= totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}>Next</button></div>}
+    {!loading && !searchError && query.trim().length >= 2 && visible.length === 0 && <div className="empty"><Film/><h3>{tab === 'My watchlist' ? 'Nothing saved from this search' : 'No matching titles found'}</h3><p>Try another title or switch categories.</p></div>}
     {tab === 'My watchlist' && query.trim().length < 2 && <div className="empty"><Bookmark/><h3>Your watchlist</h3><p>Search for a title and save it here.</p></div>}
     </section>}
     <section className="value"><div><Download/><b>Honest availability</b><p>We only label a download free when permission is verified.</p></div><div><Subtitles/><b>Subtitles are next</b><p>We are preparing subtitle support separately. It is not available in this launch version.</p></div><div><Play/><b>Your library, your way</b><p>Save movies to your watchlist on this device.</p></div></section><section className="feedback-section" id="feedback"><div className="feedback-copy"><small>HELP SHAPE THE BETA</small><h2>Found a bug or have an idea?</h2><p>Send feedback directly from MovieFinder. Reports are private and visible only to the MovieFinder team.</p><span>Do not include passwords, payment details, or other sensitive personal information. Email is optional and only used if we need to follow up.</span></div><form className="feedback-form" onSubmit={submitFeedback}><label>What is this about?<select value={feedbackCategory} onChange={e=>setFeedbackCategory(e.target.value as 'bug'|'idea'|'general')}><option value="bug">Report a bug</option><option value="idea">Suggest an improvement</option><option value="general">General feedback</option></select></label><label>Your message<textarea required minLength={10} maxLength={3000} rows={4} value={feedbackMessage} onChange={e=>setFeedbackMessage(e.target.value)} placeholder="Tell us what happened or what you would like to see..."/></label><label>Email (optional)<input type="email" maxLength={254} value={feedbackEmail} onChange={e=>setFeedbackEmail(e.target.value)} placeholder="Only if you want us to follow up"/></label><button type="submit" disabled={feedbackBusy || feedbackMessage.trim().length<10}>{feedbackBusy?'Sending…':'Send feedback'}</button>{feedbackStatus && <p className="feedback-status" role="status">{feedbackStatus}</p>}</form></section></main>
