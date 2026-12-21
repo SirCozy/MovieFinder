@@ -184,7 +184,7 @@ export default function App() {
           runtime: item.runtime || null,
           director: item.director || null,
           cast: Array.isArray(item.cast) ? item.cast : [],
-          mediaType: item.media_type || mediaType,
+          mediaType: item.media_type === 'tv' ? 'tv' : 'movie',
         }));
         setResults(mapped);
         setTotalPages(Math.max(1, Number(data.total_pages || 1)));
