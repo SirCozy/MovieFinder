@@ -8,6 +8,6 @@ export default {
   async fetch(request: Request, env: any, ctx: ExecutionContext): Promise<Response> {
     const providerResponse = await handleProviderRequest(request, env);
     if (providerResponse) return providerResponse;
-    return worker.fetch(request, env, ctx);
+    return worker.fetch(request, env);
   },
 };
