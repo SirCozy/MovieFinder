@@ -225,7 +225,7 @@
 .about-credit-content a:hover{text-decoration:underline}
 @media(max-width:700px){.about-credit{order:3}.about-credit-content{right:auto;left:0}}
 
-/* Homepage discovery shelves */
+/* Homepage discovery shelves: responsive horizontal rows for public cached feeds. */
 .discover-home{max-width:1600px;margin:0 auto;padding:20px clamp(18px,6vw,92px) 50px}
 .discover-loading{display:flex;align-items:center;gap:10px;color:#aaa;font-size:12px;padding:14px 0}
 .discover-shelf{padding:22px 0 15px;border-bottom:1px solid #ffffff12;content-visibility:auto;contain-intrinsic-size:360px}
