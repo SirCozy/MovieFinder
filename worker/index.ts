@@ -1,4 +1,4 @@
-import { evaluateTerritoryEligibility } from "./rights-eligibility";
+import { evaluateTerritoryEligibility } from "./rights-eligibility.ts";
 interface D1Result<T = Record<string, unknown>> {
   results: T[];
   success: boolean;
