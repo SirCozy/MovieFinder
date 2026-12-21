@@ -1012,8 +1012,8 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
        WHERE r.source='internet_archive' AND r.identifier IN (${placeholders})
          AND r.review_status='approved' AND r.availability_status='free_verified'
          AND (? IS NULL OR r.media_type=?)
-         AND (? IS NULL OR r.external_id=?)
-         AND (? IS NULL OR r.provider=?)`
+         AND (? IS NULL OR r.external_id=? OR (r.external_id IS NULL AND r.provider IS NULL))
+         AND (? IS NULL OR r.provider=? OR (r.external_id IS NULL AND r.provider IS NULL))`
     ).bind(...identifiers, mediaType, mediaType, externalId, externalId,
       externalId ? (mediaType === 'anime' ? 'anilist' : 'tmdb') : null,
       externalId ? (mediaType === 'anime' ? 'anilist' : 'tmdb') : null).all<{identifier:string;filename:string;file_id:number}>();
