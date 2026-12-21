@@ -1109,7 +1109,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
       runtime_seconds: runtimeSeconds,
       file_count: reviewedFiles.length,
       score: candidate.score,
-      rejection_reason: verified ? null : approvalLookupError || reason || (fileIds.size ? "approved_file_not_in_current_archive_listing" : "rights_review_required"),
+      rejection_reason: verified ? null : approvalLookupError || (item as any).verification_result?.reason_code || reason || (fileIds.size ? "approved_file_not_in_current_archive_listing" : "rights_review_required"),
       metadata_error: metadata_error || null,
       approved: verified,
       license_metadata: license,
