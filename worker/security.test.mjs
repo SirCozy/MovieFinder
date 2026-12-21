@@ -1114,3 +1114,53 @@ test("rights-basis selection cannot mislabel a CC license as public domain", () 
   };
   assert.equal(evaluateRights(evidence).availability_status, "no_verified_free_source");
 });
+
+
+test("public rights reports require an actionable source target and are stored with a reference", async () => {
+  const base = new FakeD1();
+  const db = {
+    prepare(sql) {
+      const statement = base.prepare(sql);
+      if (sql.includes("INSERT INTO rights_reports")) return {
+        bind(...values) { statement.bind(...values); return this; },
+        async run() { const result = await statement.run(); return { ...result, meta: { ...(result.meta || {}), last_row_id: 42 } }; },
+      };
+      return statement;
+    },
+  };
+  const payload = {
+    report_type: "copyright", moviefinder_url: "", source_url: "https://archive.org/details/sample-film",
+    work_title: "Sample Film", reporter_name: "Rights Holder", reporter_contact: "rights@example.com",
+    authority_evidence: "Official rights-holder documentation: https://example.com/rights",
+    signed_statement: "I have a good-faith belief that this use is not authorised. I confirm these details are accurate. Rights Holder.",
+  };
+  const response = await worker.fetch(new Request("https://example.test/api/v1/rights-reports", {
+    method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "192.0.2.21" }, body: JSON.stringify(payload),
+  }), { DB: db, RATE_LIMIT_SALT: "test-only-salt" });
+  const body = await response.json();
+  assert.equal(response.status, 201);
+  assert.equal(body.reference, "RR-000042");
+  assert.equal(base.traffic.length, 1);
+});
+
+test("rights reports reject URLs that cannot identify a supported target", async () => {
+  const response = await worker.fetch(new Request("https://example.test/api/v1/rights-reports", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+      report_type: "copyright", moviefinder_url: "", source_url: "https://example.com/file.mp4", work_title: "Sample Film",
+      reporter_name: "Rights Holder", reporter_contact: "rights@example.com", authority_evidence: "Ownership evidence is attached.",
+      signed_statement: "I have a good-faith belief this use is unauthorised and confirm these details are accurate.",
+    }),
+  }), env());
+  assert.equal(response.status, 422);
+});
+
+test("direct download lookup excludes files disabled by a rights report", async () => {
+  let lookup = "";
+  const db = {
+    prepare(sql) { lookup = sql; return { bind() { return this; }, async first() { return null; }, async run() { return { success: true, meta: { changes: 0 } }; } }; },
+  };
+  const response = await worker.fetch(new Request("https://example.test/api/v1/download/77"), { DB: db });
+  assert.equal(response.status, 404);
+  assert.match(lookup, /disabled_at IS NULL/);
+  assert.match(lookup, /rights_source_blocks/);
+});
