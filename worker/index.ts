@@ -989,7 +989,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
       : !files.length ? "no_supported_video_file"
       : !licenseValue ? "missing_license_metadata"
       : null;
-    return { candidate, files, runtimeSeconds, license, reason };
+    return { candidate, files, runtimeSeconds, license, reason, metadata_error };
   });
 
   // A missing/unmigrated preview D1 table must not hide catalogue candidates.
