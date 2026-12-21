@@ -1464,7 +1464,7 @@ async function fetchDiscoverPopular(env:Env):Promise<DiscoverTitle[]> {
 }
 
 async function discoverHome(env:Env):Promise<Response> {
-  const animeUrl = new URL('https://example.invalid/api/v1/anime/featured');
+  const animeUrl = new URL('https://moviefinder.invalid/api/v1/anime/featured');
   const [movies,tv,releases,tvReleases,popular,anime,approved] = await Promise.allSettled([
     fetchDiscoverTMDB('trending/movie/week',env,'movie'),
     fetchDiscoverTMDB('tv/popular',env,'tv'),
@@ -1488,7 +1488,8 @@ async function discoverHome(env:Env):Promise<Response> {
   const items=(result:PromiseSettledResult<any>):any[]=>result.status==='fulfilled'?(Array.isArray(result.value)?result.value:result.value.results||[]):[];
   const trending=items(movies);
   const recent=[...items(releases),...items(tvReleases)].sort((a,b)=>String(b.release_date||'').localeCompare(String(a.release_date||''))).slice(0,12);
-  return json({shelves:{trending_movies:trending.slice(0,16),popular_tv:items(tv).slice(0,16),trending_anime:items(anime).slice(0,16),recently_released:recent,free_to_watch:verified.slice(0,12),recently_added:verified.slice(0,12),popular:items(popular).slice(0,12)},availability:{movies:movies.status==='fulfilled',tv:tv.status==='fulfilled',anime:anime.status==='fulfilled',recent:releases.status==='fulfilled'&&tvReleases.status==='fulfilled',verified_free:approved.status==='fulfilled'&&verified.length>0}},200,{'Cache-Control':'public, max-age=900, s-maxage=1800'});
+  const recentlyAdded = verified.filter(item => Number.isFinite(Date.parse(item.added_at)) && Date.parse(item.added_at) >= Date.now() - 30 * 86400000).slice(0,12);
+  return json({shelves:{trending_movies:trending.slice(0,16),popular_tv:items(tv).slice(0,16),trending_anime:items(anime).slice(0,16),recently_released:recent,free_to_watch:verified.slice(0,12),recently_added:recentlyAdded,popular:items(popular).slice(0,12)},availability:{movies:movies.status==='fulfilled',tv:tv.status==='fulfilled',anime:anime.status==='fulfilled',recent:releases.status==='fulfilled'&&tvReleases.status==='fulfilled',verified_free:approved.status==='fulfilled'&&verified.length>0,recently_added:approved.status==='fulfilled'}} ,200,{'Cache-Control':'public, max-age=900, s-maxage=1800'});
 }
 
 async function handleWorkerRequest(request: Request, env: Env): Promise<Response> {
@@ -1509,7 +1510,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (limited) return limited;
     }
     if (url.pathname === "/api/v1/artwork" && request.method === "GET") return proxyArtwork(request);
-    if (url.pathname === "/api/v1/discover" && request.method === "GET") return cacheWorkerResponse(request, 1800, () => discoverHome(env)).catch(() => error("Discovery shelves are temporarily unavailable. Please try again.", 502));
+    if (url.pathname === "/api/v1/discover" && request.method === "GET") { const cacheRequest = new Request(`${url.origin}${url.pathname}`, { method: "GET" }); return cacheWorkerResponse(cacheRequest, 1800, () => discoverHome(env)).catch(() => error("Discovery shelves are temporarily unavailable. Please try again.", 502)); }
     if (url.pathname === "/api/v1/catalog/search" && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchOpenCatalog(url, env)).catch(() => error("Search provider is temporarily unavailable. Please try again.", 502));
     if ((url.pathname === "/api/v1/anime/search" || url.pathname === "/api/v1/anime/featured") && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchAniListAnime(url)).catch(() => error("Anime search is temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/catalog/title" && request.method === "GET") return cacheWorkerResponse(request, 300, () => getCatalogTitle(url, env)).catch(() => error("Title details are temporarily unavailable. Please try again.", 502));
