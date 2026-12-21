@@ -1515,6 +1515,9 @@ async function rightsReviews(request: Request, env: Env) {
       !evidence || typeof evidence !== "object" || Array.isArray(evidence)) {
     return error("Enter a valid Internet Archive identifier and rights-review payload.", 422);
   }
+  if (!["public_domain", "cc0", "cc_by_4_0", "pdm_supporting"].includes(evidence.rights_basis)) {
+    return error("Select a supported rights basis: documented public domain, CC0, CC BY 4.0, or Public Domain Mark as a supporting hint.", 422);
+  }
   if (mediaType === "anime" && (provider !== "anilist" || !externalId || !/^[1-9][0-9]{0,9}$/.test(externalId))) {
     return error("Anime approvals require an AniList provider and valid AniList ID.", 422);
   }
