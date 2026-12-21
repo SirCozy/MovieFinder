@@ -1449,6 +1449,20 @@ async function fetchDiscoverTMDB(path:string, env:Env, type:'movie'|'tv'):Promis
     return {id:'tmdb-'+type+'-'+item.id,title:String(type==='tv'?item.name||item.original_name||'':item.title||item.original_title||'').trim(),overview:String(item.overview||''),release_date:typeof date==='string'?date:null,genre:type==='tv'?'TV show':'Movie',poster_url:poster,source_url:'https://www.themoviedb.org/'+type+'/'+item.id,imdb_rating:Number.isFinite(rating)&&rating>0?rating.toFixed(1):null,media_type:type};
   }).filter((item:DiscoverTitle)=>item.title&&item.poster_url);
 }
+async function fetchDiscoverPopular(env:Env):Promise<DiscoverTitle[]> {
+  if(!env.TMDB_API_KEY)return [];
+  const endpoint=new URL('https://api.themoviedb.org/3/trending/all/week'); endpoint.searchParams.set('language','en-US');
+  const response=await fetch(endpoint,{headers:{Accept:'application/json',Authorization:'Bearer '+env.TMDB_API_KEY}});
+  if(!response.ok)throw new Error('TMDB popular feed unavailable');
+  const payload=await response.json() as any;
+  return (Array.isArray(payload.results)?payload.results:[]).map((item:any)=>{
+    const type=item.media_type==='tv'?'tv':'movie'; const date=type==='tv'?item.first_air_date:item.release_date;
+    const poster=typeof item.poster_path==='string'&&item.poster_path.startsWith('/')?'https://image.tmdb.org/t/p/w500'+item.poster_path:null;
+    const rating=Number(item.vote_average);
+    return {id:'tmdb-'+type+'-'+item.id,title:String(type==='tv'?item.name||item.original_name||'':item.title||item.original_title||'').trim(),overview:String(item.overview||''),release_date:typeof date==='string'?date:null,genre:type==='tv'?'TV show':'Movie',poster_url:poster,source_url:'https://www.themoviedb.org/'+type+'/'+item.id,imdb_rating:Number.isFinite(rating)&&rating>0?rating.toFixed(1):null,media_type:type};
+  }).filter((item:DiscoverTitle)=>item.title&&item.poster_url);
+}
+
 async function discoverHome(env:Env):Promise<Response> {
   const animeUrl = new URL('https://example.invalid/api/v1/anime/featured');
   const [movies,tv,releases,tvReleases,popular,anime,approved] = await Promise.allSettled([
@@ -1456,7 +1470,7 @@ async function discoverHome(env:Env):Promise<Response> {
     fetchDiscoverTMDB('tv/popular',env,'tv'),
     fetchDiscoverTMDB('discover/movie',env,'movie'),
     fetchDiscoverTMDB('discover/tv',env,'tv'),
-    fetchDiscoverTMDB('trending/all/week',env,'movie'),
+    fetchDiscoverPopular(env),
     searchAniListAnime(animeUrl).then(async response=>{if(!response.ok)throw new Error('AniList unavailable');const data=await response.json() as any;return Array.isArray(data.results)?data.results:[];}),
     env.DB.prepare("SELECT source, identifier, evidence_json, created_at FROM rights_reviews WHERE review_status='approved' AND availability_status='free_verified' ORDER BY created_at DESC LIMIT 40").all<{source:string;identifier:string;evidence_json:string;created_at:string}>(),
   ]);
