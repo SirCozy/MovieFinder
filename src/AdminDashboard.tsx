@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Activity, BarChart3, CalendarDays, Heart, KeyRound, RefreshCw, Users, Megaphone, Trash2, ShieldAlert } from "lucide-react";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
-type RightsReview = { source:string; identifier:string; media_type?:string; provider?:string|null; external_id?:string|null; episode_label?:string|null; download_count?:number; review_status:string; availability_status:string; created_at:string };
+type RightsReview = { source:string; identifier:string; media_type?:string; provider?:string|null; external_id?:string|null; episode_label?:string|null; download_count?:number; license_types?:string|null; license_urls?:string|null; review_status:string; availability_status:string; created_at:string };
 type Feedback = { id:number; category:string; message:string; contact_email:string|null; status:string; created_at:string };
 type Sponsor = { id:number; placement_key:string; sponsor_name:string; label:string; creative_url:string; destination_url:string; is_enabled:number; starts_at:string|null; ends_at:string|null };
 type Security = {
@@ -31,7 +31,7 @@ export default function AdminDashboard() {
   const [rightsReviews, setRightsReviews] = useState<RightsReview[]>([]);
   const [rightsBusy, setRightsBusy] = useState(false);
   const [rightsMessage, setRightsMessage] = useState("");
-  const [rightsDraft, setRightsDraft] = useState({source:"internet_archive",media_type:"movie",provider:"tmdb",external_id:"",title:"",episode_label:"",identifier:"",reviewer:"",rights_authority_evidence:"",license_text:"",file_inspection_note:"",approved_file_names:"",rights_confirmed:false,license_applies_to_file:false,attribution_reviewed:false});
+  const [rightsDraft, setRightsDraft] = useState({source:"internet_archive",media_type:"movie",provider:"tmdb",external_id:"",title:"",episode_label:"",identifier:"",reviewer:"",rights_authority_evidence:"",license_text:"",file_inspection_note:"",approved_file_names:"",rights_confirmed:false,license_applies_to_file:false,attribution_reviewed:false,rights_basis:"public_domain",license_url:"",licensor_name:"",licensor_authority_url:"",licensor_authority_verified:false,creator:"",attribution_title:"",attribution_source_url:"",attribution_changes:"No changes made.",identity_confirmed:false,identity_evidence_url:""});
   const [security, setSecurity] = useState<Security | null>(null);
   const [reports, setReports] = useState<ReportsData | null>(null);
   const [sponsorBusy, setSponsorBusy] = useState(false);
@@ -91,6 +91,17 @@ export default function AdminDashboard() {
     try {
       const evidence = {
         title: rightsDraft.title.trim(),
+        identity_confirmed: rightsDraft.identity_confirmed,
+        identity_evidence_url: rightsDraft.identity_evidence_url.trim(),
+        rights_basis: rightsDraft.rights_basis,
+        license_url: rightsDraft.license_url.trim(),
+        licensor_name: rightsDraft.licensor_name.trim(),
+        licensor_authority_url: rightsDraft.licensor_authority_url.trim(),
+        licensor_authority_verified: rightsDraft.licensor_authority_verified,
+        creator: rightsDraft.creator.trim(),
+        attribution_title: rightsDraft.attribution_title.trim(),
+        attribution_source_url: rightsDraft.attribution_source_url.trim(),
+        attribution_changes: rightsDraft.attribution_changes.trim(),
         reviewer: rightsDraft.reviewer.trim(),
         rights_authority_evidence: rightsDraft.rights_authority_evidence.trim(),
         license_text: rightsDraft.license_text.trim(),
@@ -102,9 +113,9 @@ export default function AdminDashboard() {
         approved_file_names: rightsDraft.approved_file_names.split("\n").map(name=>name.trim()).filter(Boolean),
       };
       const response=await fetch(`${API_BASE}/api/v1/admin/rights-reviews`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({source:rightsDraft.source,media_type:rightsDraft.media_type,provider:rightsDraft.provider,external_id:rightsDraft.external_id.trim(),episode_label:rightsDraft.episode_label.trim()||null,identifier:rightsDraft.identifier.trim(),evidence})});
-      const result=await response.json() as {detail?:string;availability_status?:string};
-      if(!response.ok) throw new Error(result.detail || "Could not save rights review.");
-      setRightsMessage(result.availability_status==="free_verified"?"Approved. Only the listed, reviewed files can now show direct download links.":"Saved as pending. Complete all evidence and confirmations before downloads can be enabled.");
+      const result=await response.json() as {detail?:string;availability_status?:string;missing_evidence?:string[];reason_code?:string};
+      if(!response.ok) throw new Error((result.detail || "Could not save rights review.") + (result.reason_code ? " [" + result.reason_code + "]" : ""));
+      setRightsMessage(result.availability_status==="free_verified"?"Approved. Only the listed, reviewed files can now show direct download links.":"Saved as pending. Missing evidence: " + ((result.missing_evidence || []).join(", ") || "manual review required") + ".");
       const refreshed=await fetch(`${API_BASE}/api/v1/admin/rights-reviews`);
       if(refreshed.ok) setRightsReviews(await refreshed.json() as RightsReview[]);
     } catch(err) { setRightsMessage(err instanceof Error?err.message:"Could not save rights review."); }
@@ -221,7 +232,7 @@ export default function AdminDashboard() {
 
 <section className="admin-panel sponsor-admin">
           <div className="admin-panel-title"><div><ShieldAlert/><h2>Download rights reviews</h2></div><small>FILE-SPECIFIC APPROVAL</small></div>
-          <p className="admin-empty">Only approve a file after checking the actual rights holder or authoritative license, confirming that the license covers this exact file, and inspecting the media. Approval enables direct links only for the filenames entered below.</p>
+          <p className="admin-empty">Only approve a file after confirming the exact original work, the rights holder's authority, and the selected files. CC0 and CC BY must match the canonical license URL on the Archive record; CC BY also needs complete attribution. Public Domain Mark is supporting evidence only, never a license.</p>
           <form className="sponsor-form" onSubmit={saveRightsReview}>
             <label>Source<select value={rightsDraft.source} onChange={e=>setRightsDraft({...rightsDraft,source:e.target.value})}><option value="internet_archive">Internet Archive</option></select></label>
             <label>Media type<select value={rightsDraft.media_type} onChange={e=>{const media_type=e.target.value;setRightsDraft({...rightsDraft,media_type,provider:media_type==="anime"?"anilist":"tmdb"});}}><option value="movie">Movie</option><option value="tv">TV show</option><option value="anime">Anime</option></select></label>
@@ -231,8 +242,24 @@ export default function AdminDashboard() {
             <label>Episode label (optional)<input maxLength={80} value={rightsDraft.episode_label} onChange={e=>setRightsDraft({...rightsDraft,episode_label:e.target.value})} placeholder="EP 01 / Season 1 Episode 1"/></label>
             <label>Internet Archive identifier<input required value={rightsDraft.identifier} onChange={e=>setRightsDraft({...rightsDraft,identifier:e.target.value})} placeholder="Exact Archive identifier"/></label>
             <label>Reviewer<input required value={rightsDraft.reviewer} onChange={e=>setRightsDraft({...rightsDraft,reviewer:e.target.value})}/></label>
+            <label><input type="checkbox" checked={rightsDraft.identity_confirmed} onChange={e=>setRightsDraft({...rightsDraft,identity_confirmed:e.target.checked})}/> I confirmed this Archive record is the exact original work, not a remake or unrelated upload.</label>
+            <label>Original-work identity evidence URL<input required type="url" value={rightsDraft.identity_evidence_url} onChange={e=>setRightsDraft({...rightsDraft,identity_evidence_url:e.target.value})} placeholder="Authoritative catalogue, archive or rights-holder record"/></label>
             <label>Rights-holder / authoritative evidence<textarea required value={rightsDraft.rights_authority_evidence} onChange={e=>setRightsDraft({...rightsDraft,rights_authority_evidence:e.target.value})} placeholder="Link or explanation establishing who owns the rights and their authority"/></label>
             <label>Exact license text<textarea required value={rightsDraft.license_text} onChange={e=>setRightsDraft({...rightsDraft,license_text:e.target.value})}/></label>
+            <label>Rights basis<select value={rightsDraft.rights_basis} onChange={e=>{const rights_basis=e.target.value;const license_url=rights_basis==="cc0"?"https://creativecommons.org/publicdomain/zero/1.0/":rights_basis==="cc_by_4_0"?"https://creativecommons.org/licenses/by/4.0/":rights_basis==="pdm_supporting"?"https://creativecommons.org/publicdomain/mark/1.0/":"";setRightsDraft({...rightsDraft,rights_basis,license_url});}}>
+              <option value="public_domain">Public domain / other documented legal basis</option>
+              <option value="cc0">CC0 1.0</option>
+              <option value="cc_by_4_0">CC BY 4.0</option>
+              <option value="pdm_supporting">Public Domain Mark (supporting hint only)</option>
+            </select></label>
+            <label>Canonical license URL<input type="url" value={rightsDraft.license_url} onChange={e=>setRightsDraft({...rightsDraft,license_url:e.target.value})} placeholder="Use the exact Creative Commons URL"/></label>
+            <label>Licensor / rights-holder name<input value={rightsDraft.licensor_name} onChange={e=>setRightsDraft({...rightsDraft,licensor_name:e.target.value})} placeholder="Person or organization granting the rights"/></label>
+            <label>Licensor authority evidence URL<input type="url" value={rightsDraft.licensor_authority_url} onChange={e=>setRightsDraft({...rightsDraft,licensor_authority_url:e.target.value})} placeholder="Official creator, studio or rights-holder page"/></label>
+            <label><input type="checkbox" checked={rightsDraft.licensor_authority_verified} onChange={e=>setRightsDraft({...rightsDraft,licensor_authority_verified:e.target.checked})}/> I verified this licensor is the rights holder or is authorized to license this exact work.</label>
+            <label>Creator (required for CC BY)<input value={rightsDraft.creator} onChange={e=>setRightsDraft({...rightsDraft,creator:e.target.value})} placeholder="Original creator or credited author"/></label>
+            <label>Attribution title<input value={rightsDraft.attribution_title} onChange={e=>setRightsDraft({...rightsDraft,attribution_title:e.target.value})} placeholder="Title to use in the credit"/></label>
+            <label>Attribution source URL<input type="url" value={rightsDraft.attribution_source_url} onChange={e=>setRightsDraft({...rightsDraft,attribution_source_url:e.target.value})} placeholder="Original work or source page"/></label>
+            <label>Changes made<input value={rightsDraft.attribution_changes} onChange={e=>setRightsDraft({...rightsDraft,attribution_changes:e.target.value})} placeholder="No changes made, or describe changes"/></label>
             <label>File inspection notes<textarea required value={rightsDraft.file_inspection_note} onChange={e=>setRightsDraft({...rightsDraft,file_inspection_note:e.target.value})}/></label>
             <label>Approved video filenames (one exact filename per line)<textarea value={rightsDraft.approved_file_names} onChange={e=>setRightsDraft({...rightsDraft,approved_file_names:e.target.value})} placeholder="Only filenames actually inspected"/></label>
             <label><input type="checkbox" checked={rightsDraft.rights_confirmed} onChange={e=>setRightsDraft({...rightsDraft,rights_confirmed:e.target.checked})}/> Rights authority confirmed</label>
@@ -241,7 +268,7 @@ export default function AdminDashboard() {
             <button className="admin-refresh" disabled={rightsBusy}>{rightsBusy?"Saving…":"Save rights review"}</button>
           </form>
           {rightsMessage && <p className="admin-empty">{rightsMessage}</p>}
-          <div className="sponsor-list">{rightsReviews.length?rightsReviews.slice(0,20).map((item,index)=><article key={item.source+item.identifier+index}><div><b>{item.identifier}</b><small>{item.media_type||"movie"} · {item.provider||"legacy"} {item.external_id||""} · {item.availability_status} · {item.review_status} · {item.download_count||0} downloads</small></div></article>):<p className="admin-empty">No rights reviews recorded yet.</p>}</div>
+          <div className="sponsor-list">{rightsReviews.length?rightsReviews.slice(0,20).map((item,index)=><article key={item.source+item.identifier+index}><div><b>{item.identifier}</b><small>{item.media_type||"movie"} · {item.provider||"legacy"} {item.external_id||""} · {item.availability_status} · {item.review_status} · {item.license_types||"manual / public-domain basis"} · {item.download_count||0} downloads</small></div></article>):<p className="admin-empty">No rights reviews recorded yet.</p>}</div>
         </section>
 
         <section className="admin-panel sponsor-admin">

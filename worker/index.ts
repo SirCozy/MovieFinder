@@ -1,3 +1,4 @@
+import { evaluateCreativeCommonsEvidence, inspectDerivativeOrRemaster, isSafeEvidenceUrl } from "./file-rights.ts";
 import { evaluateTerritoryEligibility } from "./rights-eligibility.ts";
 interface D1Result<T = Record<string, unknown>> {
   results: T[];
@@ -197,21 +198,63 @@ export function archiveDownloadUrl(identifier: string, filename: string): string
   if (segments.some(segment => !segment || segment === "." || segment === ".." || segment.length > 180)) return null;
   return "https://archive.org/download/" + encodeURIComponent(identifier) + "/" + segments.map(encodeURIComponent).join("/");
 }
-export function evaluateRights(evidence: Record<string, unknown>) {
+export function evaluateRights(evidence: Record<string, unknown>): {
+  availability_status: string;
+  license_review_status: string;
+  missing_evidence: string[];
+  license_type: string | null;
+  license_url: string | null;
+  attribution: Record<string, string> | null;
+} {
+  const emptyAttribution = null;
   if (evidence.rejected === true) {
-    return { availability_status: "no_verified_free_source", license_review_status: "rejected", missing_evidence: [] as string[] };
+    return { availability_status: "no_verified_free_source", license_review_status: "rejected", missing_evidence: [], license_type: null, license_url: null, attribution: emptyAttribution };
   }
-  const required = ["reviewer", "rights_authority_evidence", "license_text", "file_inspection_note"];
+  const license = evaluateCreativeCommonsEvidence(evidence);
+  const licenseText = String(evidence.license_text || "").toLowerCase();
+  const claimsCreativeCommons = /creativecommons\.org|\bcc0\b|\bcc by\b|creative commons/.test(licenseText);
+  if ((evidence.rights_basis === "cc0" && license.license_type !== "cc0") ||
+      (evidence.rights_basis === "cc_by_4_0" && license.license_type !== "cc_by_4_0") ||
+      (evidence.rights_basis === "public_domain" && (license.license_type === "cc0" || license.license_type === "cc_by_4_0")) ||
+      evidence.rights_basis === "pdm_supporting") {
+    return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: ["matching_canonical_license_url_or_independent_rights_basis"], license_type: license.license_type, license_url: license.license_url, attribution: null };
+  }
+  const pdmOnly = license.status === "supporting_hint" ||
+    (!evidence.license_url && /public domain mark|creativecommons\.org\/publicdomain\/mark/i.test(licenseText));
+  if (license.status === "unsupported_license" || (claimsCreativeCommons && license.status === "not_a_cc_license")) {
+    return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: ["canonical_supported_license_url"], license_type: license.license_type, license_url: license.license_url, attribution: null };
+  }
+  if (pdmOnly && evidence.rights_basis !== "public_domain") {
+    return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: ["independent_public_domain_or_rightsholder_basis"], license_type: "public_domain_mark_supporting", license_url: license.license_url, attribution: null };
+  }
+  if (license.status === "evidence_required") {
+    return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: license.missing_evidence, license_type: license.license_type, license_url: license.license_url, attribution: null };
+  }
+  const required = ["reviewer", "rights_authority_evidence", "file_inspection_note"];
+  if (evidence.identity_confirmed !== true) required.push("identity_confirmed");
+  if (!isSafeEvidenceUrl(evidence.identity_evidence_url)) required.push("identity_evidence_url");
+  if (license.status === "not_a_cc_license") {
+    required.push("license_text");
+    required.push("attribution_reviewed");
+  }
   const missing = required.filter(key => !String(evidence[key] || "").trim());
   const reviewedAt = String(evidence.reviewed_at || "").trim();
   if (!reviewedAt || Number.isNaN(Date.parse(reviewedAt))) missing.push("valid_reviewed_at");
-  for (const key of ["rights_confirmed", "license_applies_to_file", "attribution_reviewed"]) {
+  for (const key of ["rights_confirmed", "license_applies_to_file"]) {
     if (evidence[key] !== true) missing.push(key);
   }
+  if (license.status === "verified_candidate" && license.license_type === "cc_by_4_0" && evidence.attribution_reviewed !== true) missing.push("attribution_reviewed");
   if (missing.length) {
-    return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: missing };
+    return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: Array.from(new Set(missing)), license_type: license.license_type || (pdmOnly ? "public_domain_mark_supporting" : "manual_rights_basis"), license_url: license.license_url, attribution: license.attribution };
   }
-  return { availability_status: "free_verified", license_review_status: "approved", missing_evidence: [] as string[] };
+  return {
+    availability_status: "free_verified",
+    license_review_status: "approved",
+    missing_evidence: [],
+    license_type: license.license_type || (pdmOnly ? "public_domain_with_pdm_hint" : "manual_rights_basis"),
+    license_url: license.license_url,
+    attribution: license.attribution,
+  };
 }
 
 
@@ -918,7 +961,8 @@ function candidateVideoFiles(files: unknown[]): Array<{name:string;format:string
 
 export function verifyRegistryFileIdentity(input: { title: string; year: string; candidate_title: string; candidate_year: string; filename: string; size_bytes: number | null; runtime_seconds: number | null }) {
   const filename = input.filename.toLowerCase();
-  if (/trailer|teaser|preview|promo|clip|sample|behind.?the.?scenes|featurette|commentary/.test(filename)) return { approved: false, reason_code: "trailer_or_clip" };
+  const derivative = inspectDerivativeOrRemaster({ filename: input.filename, title: input.candidate_title });
+  if (derivative.flagged) return { approved: false, reason_code: derivative.reason_code };
   const ext = filename.split(".").pop() || "";
   if (!["mp4", "m4v", "ogv", "ogg", "webm", "mkv", "mov"].includes(ext)) return { approved: false, reason_code: "unsupported_container" };
   if (!input.size_bytes || input.size_bytes < 100 * 1024 * 1024) return { approved: false, reason_code: "size_below_threshold" };
@@ -1030,6 +1074,8 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
           const candidateYear = Number(item.candidate.candidateYear || 0);
           if (normalizeTitle(item.candidate.title) !== normalizeTitle(registry.canonical_title) || candidateYear !== Number(registry.release_year) || item.candidate.yearMismatch || item.candidate.trailerCollection || !item.metadata) continue;
           for (const file of item.files) {
+            const derivative = inspectDerivativeOrRemaster({ filename: file.name, title: item.candidate.title, description: item.metadata?.description, collection: item.candidate.collections });
+            if (derivative.flagged) { if ((item as any).verification_result?.status !== "approved") (item as any).verification_result = { status: "manual_review", reason_code: derivative.reason_code }; continue; }
             const identity = verifyRegistryFileIdentity({ title: registry.canonical_title, year: String(registry.release_year), candidate_title: item.candidate.title, candidate_year: String(candidateYear), filename: file.name, size_bytes: file.size_bytes, runtime_seconds: item.runtimeSeconds });
             if (!identity.approved) { if ((item as any).verification_result?.status !== "approved") (item as any).verification_result = { status: "manual_review", reason_code: identity.reason_code }; continue; }
             const reachable = await verifyArchiveFileReachability(item.candidate.identifier, file.name);
@@ -1459,7 +1505,7 @@ async function adminAnalytics(env: Env) {
 }
 async function rightsReviews(request: Request, env: Env) {
   if (request.method === "GET") {
-    const rows = await env.DB.prepare("SELECT r.id, r.source, r.identifier, r.media_type, r.provider, r.external_id, r.episode_label, r.review_status, r.availability_status, r.evidence_json, r.created_at, (SELECT COALESCE(SUM(f.download_count),0) FROM approved_media_files f WHERE f.review_id=r.id) AS download_count FROM rights_reviews r ORDER BY r.created_at DESC LIMIT 200").all();
+    const rows = await env.DB.prepare("SELECT r.id, r.source, r.identifier, r.media_type, r.provider, r.external_id, r.episode_label, r.review_status, r.availability_status, r.evidence_json, r.created_at, (SELECT COALESCE(SUM(f.download_count),0) FROM approved_media_files f WHERE f.review_id=r.id) AS download_count, (SELECT GROUP_CONCAT(DISTINCT f.license_type) FROM approved_media_files f WHERE f.review_id=r.id) AS license_types, (SELECT GROUP_CONCAT(DISTINCT f.license_url) FROM approved_media_files f WHERE f.review_id=r.id) AS license_urls FROM rights_reviews r ORDER BY r.created_at DESC LIMIT 200").all();
     return json(rows.results || []);
   }
   let payload: any;
@@ -1474,6 +1520,9 @@ async function rightsReviews(request: Request, env: Env) {
   if (source !== "internet_archive" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(identifier) ||
       !evidence || typeof evidence !== "object" || Array.isArray(evidence)) {
     return error("Enter a valid Internet Archive identifier and rights-review payload.", 422);
+  }
+  if (!["public_domain", "cc0", "cc_by_4_0", "pdm_supporting"].includes(evidence.rights_basis)) {
+    return error("Select a supported rights basis: documented public domain, CC0, CC BY 4.0, or Public Domain Mark as a supporting hint.", 422);
   }
   if (mediaType === "anime" && (provider !== "anilist" || !externalId || !/^[1-9][0-9]{0,9}$/.test(externalId))) {
     return error("Anime approvals require an AniList provider and valid AniList ID.", 422);
@@ -1493,20 +1542,38 @@ async function rightsReviews(request: Request, env: Env) {
     result.license_review_status = "candidate_requires_human_review";
     result.missing_evidence.push("approved_file_names");
   }
-  const archiveFiles = new Map<string, {format:string;size_bytes:number|null;checksum:string|null}>();
+  const archiveFiles = new Map<string, {format:string;size_bytes:number|null;checksum:string|null;derivative_review_json:string;file_verified_at:string}>();
   if (result.availability_status === 'free_verified') {
     try {
       const metadataResponse = await fetch('https://archive.org/metadata/' + encodeURIComponent(identifier), { signal: AbortSignal.timeout(7000) });
       if (!metadataResponse.ok) return error('Internet Archive could not confirm the approved files. Please retry the review.', 502);
       const metadataPayload = await metadataResponse.json() as any;
+      const archiveMetadata = metadataPayload?.metadata || {};
       const safeFiles = safeVideoFiles(metadataPayload?.files || []);
+      const ccLicense = evaluateCreativeCommonsEvidence(evidence);
+      if (ccLicense.status === "verified_candidate" && !String(archiveMetadata.licenseurl || archiveMetadata.rights || "").includes(ccLicense.license_url || "")) {
+        return json({ detail: "The Internet Archive record does not carry the same canonical CC license URL. Keep this review pending until the file-level license can be verified.", reason_code: "license_metadata_mismatch" }, 422);
+      }
       for (const filename of filenames) {
         const found = safeFiles.find(file => file.name === filename);
         if (!found) return error('An approved filename was not found as a supported public video file in this Archive item.', 422);
         const raw = (Array.isArray(metadataPayload?.files) ? metadataPayload.files : []).find((file:any) => file && file.name === filename) || {};
-        archiveFiles.set(filename, { format:found.format, size_bytes:found.size_bytes, checksum:typeof raw.md5 === 'string' ? raw.md5 : typeof raw.sha1 === 'string' ? raw.sha1 : null });
+        const derivative = inspectDerivativeOrRemaster({ filename, title: archiveMetadata.title, description: archiveMetadata.description, collection: archiveMetadata.collection || archiveMetadata.subject });
+        if (derivative.flagged) return json({ detail: "This file is flagged as a trailer, clip, derivative or remaster (" + derivative.reason_code + "). It cannot be approved through this flow.", reason_code: derivative.reason_code }, 422);
+        const minimumSize = mediaType === "movie" ? 100 * 1024 * 1024 : 5 * 1024 * 1024;
+        if (!found.size_bytes || found.size_bytes < minimumSize) return json({ detail: "The selected file is below MovieFinder's minimum size threshold for this media type.", reason_code: "size_below_threshold" }, 422);
+        const downloadUrl = archiveDownloadUrl(identifier, filename);
+        if (!downloadUrl) return error("The selected Archive file path is invalid.", 422);
+        const head = await fetch(downloadUrl, { method: "HEAD", signal: AbortSignal.timeout(4000) });
+        if (head.status !== 200 && head.status !== 206) return json({ detail: "The selected Archive file did not pass the availability check. No approval was saved.", reason_code: "source_unavailable" }, 422);
+        archiveFiles.set(filename, {
+          format:found.format, size_bytes:found.size_bytes,
+          checksum:typeof raw.md5 === 'string' ? raw.md5 : typeof raw.sha1 === 'string' ? raw.sha1 : null,
+          derivative_review_json:JSON.stringify({ flagged:false, reason_code:null }),
+          file_verified_at:new Date().toISOString(),
+        });
       }
-    } catch { return error('Internet Archive file metadata could not be checked. No download approval was saved.', 502); }
+    } catch { return error('Internet Archive file metadata or availability could not be checked. No download approval was saved.', 502); }
   }
   await env.DB.prepare("INSERT INTO rights_reviews (source, identifier, review_status, availability_status, evidence_json, media_type, provider, external_id, episode_label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source, identifier) DO UPDATE SET review_status=excluded.review_status, availability_status=excluded.availability_status, evidence_json=excluded.evidence_json, media_type=excluded.media_type, provider=excluded.provider, external_id=excluded.external_id, episode_label=excluded.episode_label, created_at=CURRENT_TIMESTAMP")
     .bind(source, identifier, result.license_review_status, result.availability_status, JSON.stringify(evidence), mediaType, provider, externalId, episodeLabel).run();
@@ -1517,9 +1584,13 @@ async function rightsReviews(request: Request, env: Env) {
     for (const filename of filenames) {
       const metadata = Array.isArray(evidence.approved_files) ? evidence.approved_files.find((file: any) => file && file.filename === filename) : null;
       const archiveFile = archiveFiles.get(filename);
-      statements.push(env.DB.prepare("INSERT INTO approved_media_files (review_id, filename, format, size_bytes, checksum, episode_label) VALUES (?, ?, ?, ?, ?, ?)")
+      statements.push(env.DB.prepare("INSERT INTO approved_media_files (review_id, filename, format, size_bytes, checksum, episode_label, license_type, license_url, licensor_name, rights_authority_url, attribution_json, derivative_review_json, file_verified_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(review.id, filename, archiveFile?.format || null, archiveFile?.size_bytes || null, archiveFile?.checksum || null,
-          typeof metadata?.episode_label === "string" ? metadata.episode_label.slice(0, 80) : episodeLabel));
+          typeof metadata?.episode_label === "string" ? metadata.episode_label.slice(0, 80) : episodeLabel,
+          result.license_type || null, result.license_url || null, String(evidence.licensor_name || "") || null,
+          String(evidence.licensor_authority_url || evidence.rights_authority_evidence || "") || null,
+          result.attribution ? JSON.stringify(result.attribution) : null,
+          archiveFile?.derivative_review_json || JSON.stringify({ flagged:false }), archiveFile?.file_verified_at || null));
     }
   }
   await env.DB.batch(statements);
