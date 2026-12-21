@@ -10,6 +10,7 @@ import worker, {
   isAllowedArtworkUrl,
   isLicenseCandidateForTest,
   evaluateRights,
+  verifyRegistryFileIdentity,
   markDonationVerified,
 } from "./index.ts";
 
@@ -729,4 +730,27 @@ test("Archive metadata failures are visible as partial results instead of a fals
     assert.equal(candidate.metadata_error, "metadata_timeout_or_network_error");
     assert.equal(candidate.files.length, 0);
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test("public-domain registry file verifier accepts only an exact full-length supported file", () => {
+  const valid = verifyRegistryFileIdentity({
+    title: "Night of the Living Dead", year: "1968",
+    filename: "Night of the Living Dead (1968).mp4",
+    size_bytes: 850 * 1024 * 1024, runtime_seconds: 96 * 60,
+  });
+  assert.deepEqual(valid, { approved: true, reason_code: null });
+});
+
+test("public-domain registry file verifier rejects trailers, remakes and unrelated uploads", () => {
+  const base = { title: "Night of the Living Dead", year: "1968", size_bytes: 850 * 1024 * 1024, runtime_seconds: 96 * 60 };
+  assert.equal(verifyRegistryFileIdentity({ ...base, filename: "Night of the Living Dead 1968 Trailer.mp4" }).reason_code, "trailer_or_clip");
+  assert.equal(verifyRegistryFileIdentity({ ...base, filename: "Night of the Living Dead 1990.mp4" }).reason_code, "title_year_mismatch");
+  assert.equal(verifyRegistryFileIdentity({ ...base, filename: "Unrelated Movie 1968.mp4" }).reason_code, "title_year_mismatch");
+});
+
+test("public-domain registry file verifier rejects undersized, unsupported and unverified files", () => {
+  const base = { title: "Night of the Living Dead", year: "1968", filename: "Night of the Living Dead 1968.mp4", runtime_seconds: 96 * 60 };
+  assert.equal(verifyRegistryFileIdentity({ ...base, size_bytes: 2 * 1024 * 1024 }).reason_code, "size_below_threshold");
+  assert.equal(verifyRegistryFileIdentity({ ...base, filename: "Night of the Living Dead 1968.exe", size_bytes: 850 * 1024 * 1024 }).reason_code, "unsupported_container");
+  assert.equal(verifyRegistryFileIdentity({ ...base, size_bytes: 850 * 1024 * 1024, runtime_seconds: 30 }).reason_code, "identity_unverified");
 });
