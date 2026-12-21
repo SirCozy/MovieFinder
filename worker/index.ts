@@ -568,13 +568,13 @@ async function getCatalogTitle(url: URL, env: Env): Promise<Response> {
 async function searchAniListAnime(url: URL): Promise<Response> {
   const query = (url.searchParams.get("query") || "").trim();
   const page = Number(url.searchParams.get("page") || "1");
-  if (query.length < 2 || query.length > 100 || !Number.isInteger(page) || page < 1 || page > 100) {
+  if ((query.length > 0 && query.length < 2) || query.length > 100 || !Number.isInteger(page) || page < 1 || page > 100) {
     return error("Query must contain 2 to 100 characters and a valid page.", 422);
   }
   const gql = `query ($search: String, $page: Int) {
     Page(page: $page, perPage: 24) {
       pageInfo { currentPage hasNextPage lastPage total }
-      media(search: $search, type: ANIME, sort: [SEARCH_MATCH, POPULARITY_DESC]) {
+      media(search: $search, type: ANIME, sort: [${query ? "SEARCH_MATCH, POPULARITY_DESC" : "TRENDING_DESC, POPULARITY_DESC"}]) {
         id idMal format status episodes averageScore seasonYear genres description
         siteUrl
         title { romaji english native }
@@ -1431,7 +1431,7 @@ async function activeSponsors(env: Env): Promise<Response> {
 async function handleWorkerRequest(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/health" && request.method === "GET") return json({ status: "ok", service: "moviefinder-api" });
-    const rateBucket = url.pathname === "/api/v1/catalog/search" || url.pathname === "/api/v1/catalog/title" || url.pathname === "/api/v1/anime/search" || url.pathname === "/api/v1/movies/search" ? "catalog"
+    const rateBucket = url.pathname === "/api/v1/catalog/search" || url.pathname === "/api/v1/catalog/title" || url.pathname === "/api/v1/anime/search" || url.pathname === "/api/v1/anime/featured" || url.pathname === "/api/v1/movies/search" ? "catalog"
       : url.pathname === "/api/v1/download-candidates" ? "downloads"
       : url.pathname === "/api/v1/subtitles/search" ? "downloads"
       : url.pathname === "/api/v1/subtitles/download" ? "downloads"
@@ -1447,7 +1447,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
     }
     if (url.pathname === "/api/v1/artwork" && request.method === "GET") return proxyArtwork(request);
     if (url.pathname === "/api/v1/catalog/search" && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchOpenCatalog(url, env)).catch(() => error("Search provider is temporarily unavailable. Please try again.", 502));
-    if (url.pathname === "/api/v1/anime/search" && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchAniListAnime(url)).catch(() => error("Anime search is temporarily unavailable. Please try again.", 502));
+    if ((url.pathname === "/api/v1/anime/search" || url.pathname === "/api/v1/anime/featured") && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchAniListAnime(url)).catch(() => error("Anime search is temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/catalog/title" && request.method === "GET") return cacheWorkerResponse(request, 300, () => getCatalogTitle(url, env)).catch(() => error("Title details are temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/movies/search" && request.method === "GET") return searchMovies(url, env);
     if (url.pathname === "/api/v1/download-candidates" && request.method === "GET") return searchDownloadCandidates(url, env);
