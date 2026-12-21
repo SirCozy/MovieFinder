@@ -1428,10 +1428,57 @@ async function activeSponsors(env: Env): Promise<Response> {
   return json({ placements: rows.results || [] }, 200);
 }
 
+type DiscoverTitle = { id:string; title:string; overview?:string; release_date?:string|null; genre?:string; poster_url?:string|null; source_url?:string|null; imdb_rating?:string|null; media_type?:'movie'|'tv'|'anime' };
+async function fetchDiscoverTMDB(path:string, env:Env, type:'movie'|'tv'):Promise<DiscoverTitle[]> {
+  if (!env.TMDB_API_KEY) return [];
+  const endpoint = new URL('https://api.themoviedb.org/3/' + path);
+  endpoint.searchParams.set('language','en-US');
+  if (path === 'discover/movie') {
+    const today = new Date().toISOString().slice(0,10);
+    const past = new Date(Date.now()-120*86400000).toISOString().slice(0,10);
+    endpoint.searchParams.set('primary_release_date.gte',past); endpoint.searchParams.set('primary_release_date.lte',today);
+    endpoint.searchParams.set('sort_by','popularity.desc'); endpoint.searchParams.set('include_adult','false');
+  }
+  const response = await fetch(endpoint,{headers:{Accept:'application/json',Authorization:'Bearer '+env.TMDB_API_KEY}});
+  if (!response.ok) throw new Error('TMDB discovery request failed');
+  const payload = await response.json() as any;
+  return (Array.isArray(payload.results)?payload.results:[]).map((item:any)=>{
+    const date = type==='tv'?item.first_air_date:item.release_date;
+    const poster = typeof item.poster_path==='string'&&item.poster_path.startsWith('/')?'https://image.tmdb.org/t/p/w500'+item.poster_path:null;
+    const rating = Number(item.vote_average);
+    return {id:'tmdb-'+type+'-'+item.id,title:String(type==='tv'?item.name||item.original_name||'':item.title||item.original_title||'').trim(),overview:String(item.overview||''),release_date:typeof date==='string'?date:null,genre:type==='tv'?'TV show':'Movie',poster_url:poster,source_url:'https://www.themoviedb.org/'+type+'/'+item.id,imdb_rating:Number.isFinite(rating)&&rating>0?rating.toFixed(1):null,media_type:type};
+  }).filter((item:DiscoverTitle)=>item.title&&item.poster_url);
+}
+async function discoverHome(env:Env):Promise<Response> {
+  const animeUrl = new URL('https://example.invalid/api/v1/anime/featured');
+  const [movies,tv,releases,anime,approved] = await Promise.allSettled([
+    fetchDiscoverTMDB('trending/movie/week',env,'movie'),
+    fetchDiscoverTMDB('tv/popular',env,'tv'),
+    fetchDiscoverTMDB('discover/movie',env,'movie'),
+    searchAniListAnime(animeUrl).then(async response=>{if(!response.ok)throw new Error('AniList unavailable');const data=await response.json() as any;return Array.isArray(data.results)?data.results:[];}),
+    env.DB.prepare("SELECT source, identifier, evidence_json, created_at FROM rights_reviews WHERE review_status='approved' AND availability_status='free_verified' ORDER BY created_at DESC LIMIT 40").all<{source:string;identifier:string;evidence_json:string;created_at:string}>(),
+  ]);
+  const verified:Array<DiscoverTitle & {added_at:string}> = [];
+  if(approved.status==='fulfilled') for(const row of approved.value.results||[]){
+    try {
+      const evidence=JSON.parse(row.evidence_json);
+      const files=Array.isArray(evidence.approved_file_names)?evidence.approved_file_names.filter((name:unknown)=>typeof name==='string'):[];
+      const title=String(evidence.title||evidence.work_title||'').trim();
+      if(!title||!files.length||evaluateRights(evidence).availability_status!=='free_verified')continue;
+      const source=row.source==='internet_archive'?'https://archive.org/details/':row.source==='wikimedia_commons'?'https://commons.wikimedia.org/wiki/':'https://www.loc.gov/item/';
+      verified.push({id:'verified-'+row.source+'-'+row.identifier,title,overview:'This title has an approved file-specific rights review in MovieFinder.',release_date:evidence.release_date||(evidence.year?String(evidence.year).slice(0,4)+'-01-01':null),genre:'Verified free source',poster_url:typeof evidence.poster_url==='string'?evidence.poster_url:null,source_url:source+encodeURIComponent(row.identifier),media_type:'movie',added_at:row.created_at});
+    } catch { /* Invalid review evidence never grants homepage availability. */ }
+  }
+  const items=(result:PromiseSettledResult<any>):any[]=>result.status==='fulfilled'?(Array.isArray(result.value)?result.value:result.value.results||[]):[];
+  const trending=items(movies);
+  const recent=items(releases).sort((a,b)=>String(b.release_date||'').localeCompare(String(a.release_date||''))).slice(0,12);
+  return json({shelves:{trending_movies:trending.slice(0,16),popular_tv:items(tv).slice(0,16),trending_anime:items(anime).slice(0,16),recently_released:recent,free_to_watch:verified.slice(0,12),recently_added:verified.slice(0,12),popular:trending.slice(0,12)},availability:{movies:movies.status==='fulfilled',tv:tv.status==='fulfilled',anime:anime.status==='fulfilled',recent:releases.status==='fulfilled',verified_free:approved.status==='fulfilled'&&verified.length>0}},200,{'Cache-Control':'public, max-age=900, s-maxage=1800'});
+}
+
 async function handleWorkerRequest(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/health" && request.method === "GET") return json({ status: "ok", service: "moviefinder-api" });
-    const rateBucket = url.pathname === "/api/v1/catalog/search" || url.pathname === "/api/v1/catalog/title" || url.pathname === "/api/v1/anime/search" || url.pathname === "/api/v1/anime/featured" || url.pathname === "/api/v1/movies/search" ? "catalog"
+    const rateBucket = url.pathname === "/api/v1/discover" || url.pathname === "/api/v1/catalog/search" || url.pathname === "/api/v1/catalog/title" || url.pathname === "/api/v1/anime/search" || url.pathname === "/api/v1/anime/featured" || url.pathname === "/api/v1/movies/search" ? "catalog"
       : url.pathname === "/api/v1/download-candidates" ? "downloads"
       : url.pathname === "/api/v1/subtitles/search" ? "downloads"
       : url.pathname === "/api/v1/subtitles/download" ? "downloads"
@@ -1446,6 +1493,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (limited) return limited;
     }
     if (url.pathname === "/api/v1/artwork" && request.method === "GET") return proxyArtwork(request);
+    if (url.pathname === "/api/v1/discover" && request.method === "GET") return cacheWorkerResponse(request, 1800, () => discoverHome(env)).catch(() => error("Discovery shelves are temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/catalog/search" && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchOpenCatalog(url, env)).catch(() => error("Search provider is temporarily unavailable. Please try again.", 502));
     if ((url.pathname === "/api/v1/anime/search" || url.pathname === "/api/v1/anime/featured") && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchAniListAnime(url)).catch(() => error("Anime search is temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/catalog/title" && request.method === "GET") return cacheWorkerResponse(request, 300, () => getCatalogTitle(url, env)).catch(() => error("Title details are temporarily unavailable. Please try again.", 502));
