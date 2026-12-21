@@ -1060,6 +1060,8 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
           const candidateYear = Number(item.candidate.candidateYear || 0);
           if (normalizeTitle(item.candidate.title) !== normalizeTitle(registry.canonical_title) || candidateYear !== Number(registry.release_year) || item.candidate.yearMismatch || item.candidate.trailerCollection || !item.metadata) continue;
           for (const file of item.files) {
+            const derivative = inspectDerivativeOrRemaster({ filename: file.name, title: item.candidate.title, description: item.metadata?.description, collection: item.candidate.collections });
+            if (derivative.flagged) { if ((item as any).verification_result?.status !== "approved") (item as any).verification_result = { status: "manual_review", reason_code: derivative.reason_code }; continue; }
             const identity = verifyRegistryFileIdentity({ title: registry.canonical_title, year: String(registry.release_year), candidate_title: item.candidate.title, candidate_year: String(candidateYear), filename: file.name, size_bytes: file.size_bytes, runtime_seconds: item.runtimeSeconds });
             if (!identity.approved) { if ((item as any).verification_result?.status !== "approved") (item as any).verification_result = { status: "manual_review", reason_code: identity.reason_code }; continue; }
             const reachable = await verifyArchiveFileReachability(item.candidate.identifier, file.name);
@@ -1523,20 +1525,38 @@ async function rightsReviews(request: Request, env: Env) {
     result.license_review_status = "candidate_requires_human_review";
     result.missing_evidence.push("approved_file_names");
   }
-  const archiveFiles = new Map<string, {format:string;size_bytes:number|null;checksum:string|null}>();
+  const archiveFiles = new Map<string, {format:string;size_bytes:number|null;checksum:string|null;derivative_review_json:string;file_verified_at:string}>();
   if (result.availability_status === 'free_verified') {
     try {
       const metadataResponse = await fetch('https://archive.org/metadata/' + encodeURIComponent(identifier), { signal: AbortSignal.timeout(7000) });
       if (!metadataResponse.ok) return error('Internet Archive could not confirm the approved files. Please retry the review.', 502);
       const metadataPayload = await metadataResponse.json() as any;
+      const archiveMetadata = metadataPayload?.metadata || {};
       const safeFiles = safeVideoFiles(metadataPayload?.files || []);
+      const ccLicense = evaluateCreativeCommonsEvidence(evidence);
+      if (ccLicense.status === "verified_candidate" && !String(archiveMetadata.licenseurl || archiveMetadata.rights || "").includes(ccLicense.license_url || "")) {
+        return error("The Internet Archive record does not carry the same canonical CC license URL. Keep this review pending until the file-level license can be verified.", 422);
+      }
       for (const filename of filenames) {
         const found = safeFiles.find(file => file.name === filename);
         if (!found) return error('An approved filename was not found as a supported public video file in this Archive item.', 422);
         const raw = (Array.isArray(metadataPayload?.files) ? metadataPayload.files : []).find((file:any) => file && file.name === filename) || {};
-        archiveFiles.set(filename, { format:found.format, size_bytes:found.size_bytes, checksum:typeof raw.md5 === 'string' ? raw.md5 : typeof raw.sha1 === 'string' ? raw.sha1 : null });
+        const derivative = inspectDerivativeOrRemaster({ filename, title: archiveMetadata.title, description: archiveMetadata.description, collection: archiveMetadata.collection || archiveMetadata.subject });
+        if (derivative.flagged) return error("This file is flagged as a trailer, clip, derivative or remaster (" + derivative.reason_code + "). It cannot be approved through this flow.", 422);
+        const minimumSize = mediaType === "movie" ? 100 * 1024 * 1024 : 5 * 1024 * 1024;
+        if (!found.size_bytes || found.size_bytes < minimumSize) return error("The selected file is below MovieFinder's minimum size threshold for this media type.", 422);
+        const downloadUrl = archiveDownloadUrl(identifier, filename);
+        if (!downloadUrl) return error("The selected Archive file path is invalid.", 422);
+        const head = await fetch(downloadUrl, { method: "HEAD", signal: AbortSignal.timeout(4000) });
+        if (head.status !== 200 && head.status !== 206) return error("The selected Archive file did not pass the availability check. No approval was saved.", 422);
+        archiveFiles.set(filename, {
+          format:found.format, size_bytes:found.size_bytes,
+          checksum:typeof raw.md5 === 'string' ? raw.md5 : typeof raw.sha1 === 'string' ? raw.sha1 : null,
+          derivative_review_json:JSON.stringify({ flagged:false, reason_code:null }),
+          file_verified_at:new Date().toISOString(),
+        });
       }
-    } catch { return error('Internet Archive file metadata could not be checked. No download approval was saved.', 502); }
+    } catch { return error('Internet Archive file metadata or availability could not be checked. No download approval was saved.', 502); }
   }
   await env.DB.prepare("INSERT INTO rights_reviews (source, identifier, review_status, availability_status, evidence_json, media_type, provider, external_id, episode_label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source, identifier) DO UPDATE SET review_status=excluded.review_status, availability_status=excluded.availability_status, evidence_json=excluded.evidence_json, media_type=excluded.media_type, provider=excluded.provider, external_id=excluded.external_id, episode_label=excluded.episode_label, created_at=CURRENT_TIMESTAMP")
     .bind(source, identifier, result.license_review_status, result.availability_status, JSON.stringify(evidence), mediaType, provider, externalId, episodeLabel).run();
@@ -1547,9 +1567,13 @@ async function rightsReviews(request: Request, env: Env) {
     for (const filename of filenames) {
       const metadata = Array.isArray(evidence.approved_files) ? evidence.approved_files.find((file: any) => file && file.filename === filename) : null;
       const archiveFile = archiveFiles.get(filename);
-      statements.push(env.DB.prepare("INSERT INTO approved_media_files (review_id, filename, format, size_bytes, checksum, episode_label) VALUES (?, ?, ?, ?, ?, ?)")
+      statements.push(env.DB.prepare("INSERT INTO approved_media_files (review_id, filename, format, size_bytes, checksum, episode_label, license_type, license_url, licensor_name, rights_authority_url, attribution_json, derivative_review_json, file_verified_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(review.id, filename, archiveFile?.format || null, archiveFile?.size_bytes || null, archiveFile?.checksum || null,
-          typeof metadata?.episode_label === "string" ? metadata.episode_label.slice(0, 80) : episodeLabel));
+          typeof metadata?.episode_label === "string" ? metadata.episode_label.slice(0, 80) : episodeLabel,
+          result.license_type || null, result.license_url || null, String(evidence.licensor_name || "") || null,
+          String(evidence.licensor_authority_url || evidence.rights_authority_evidence || "") || null,
+          result.attribution ? JSON.stringify(result.attribution) : null,
+          archiveFile?.derivative_review_json || JSON.stringify({ flagged:false }), archiveFile?.file_verified_at || null));
     }
   }
   await env.DB.batch(statements);
