@@ -1,4 +1,4 @@
-import { evaluateCreativeCommonsEvidence, inspectDerivativeOrRemaster } from "./file-rights.ts";
+import { evaluateCreativeCommonsEvidence, inspectDerivativeOrRemaster, isSafeEvidenceUrl } from "./file-rights.ts";
 import { evaluateTerritoryEligibility } from "./rights-eligibility.ts";
 interface D1Result<T = Record<string, unknown>> {
   results: T[];
@@ -222,6 +222,8 @@ export function evaluateRights(evidence: Record<string, unknown>) {
     return { availability_status: "no_verified_free_source", license_review_status: "candidate_requires_human_review", missing_evidence: license.missing_evidence, license_type: license.license_type };
   }
   const required = ["reviewer", "rights_authority_evidence", "file_inspection_note"];
+  if (evidence.identity_confirmed !== true) required.push("identity_confirmed");
+  if (!isSafeEvidenceUrl(evidence.identity_evidence_url)) required.push("identity_evidence_url");
   if (license.status === "not_a_cc_license") required.push("license_text");
   if (license.status === "not_a_cc_license" || license.license_type === "cc_by_4_0") {
     // CC BY requires attribution review; CC0 does not impose an attribution condition.
