@@ -196,7 +196,7 @@ export async function handleProviderRequest(request: Request, env: ProviderEnv):
     try { await recordProviderTraffic(env, url.pathname, limited.status); } catch { /* Best effort. */ }
     return limited;
   }
-  const response = await discoverProviders(request, env, match[1], decodeURIComponent(match[2]));
+  let mediaId: string;\n  try { mediaId = decodeURIComponent(match[2]); } catch { return json({ detail: "Invalid media identifier." }, 422); }\n  const response = await discoverProviders(request, env, match[1], mediaId);
   try { await recordProviderTraffic(env, url.pathname, response.status); } catch { /* Analytics must not break the response. */ }
   return response;
 }
