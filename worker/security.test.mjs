@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import worker, {
   safeEqual,
   safeVideoFiles,
+  archiveDownloadUrl,
   normalizeTitle,
   isExactTitleMatch,
   mapCinemetaMeta,
@@ -588,4 +589,58 @@ test("daily report cron ignores unrelated schedules", async () => {
   const db = new FakeD1();
   await worker.scheduled({ cron: "0 * * * *", scheduledTime: Date.parse("2026-12-21T00:00:00.000Z") }, { DB: db }, {});
   assert.equal(db.dailyReports.length, 0);
+});
+
+test("Archive direct-download URLs encode exact filenames and reject unsafe paths", () => {
+  assert.equal(archiveDownloadUrl("public-domain-film", "Season 1/Episode #1.mp4"),
+    "https://archive.org/download/public-domain-film/Season%201/Episode%20%231.mp4");
+  assert.equal(archiveDownloadUrl("../other-item", "film.mp4"), null);
+  assert.equal(archiveDownloadUrl("public-domain-film", "../private.mp4"), null);
+  assert.equal(archiveDownloadUrl("public-domain-film", "folder\\\\private.mp4"), null);
+});
+
+test("direct download endpoint redirects only approved D1 files and increments its counter", async () => {
+  let downloadCount = 0;
+  const db = {
+    prepare(sql) {
+      return {
+        bind() { return this; },
+        async first() {
+          if (sql.includes("SELECT request_count FROM api_rate_limits")) return { request_count: 1 };
+          if (sql.includes("SELECT f.id, f.filename, r.identifier")) return { id: 7, filename: "feature-film.mp4", identifier: "public-domain-film" };
+          return null;
+        },
+        async run() {
+          if (sql.includes("UPDATE approved_media_files")) downloadCount++;
+          return { success: true, meta: { changes: 1 } };
+        },
+      };
+    },
+  };
+  const response = await worker.fetch(new Request("https://example.test/api/v1/download/7"), { DB: db });
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get("Location"), "https://archive.org/download/public-domain-film/feature-film.mp4");
+  assert.equal(downloadCount, 1);
+});
+
+test("direct download endpoint does not redirect an unapproved or missing file", async () => {
+  let downloadCount = 0;
+  const db = {
+    prepare(sql) {
+      return {
+        bind() { return this; },
+        async first() {
+          if (sql.includes("SELECT request_count FROM api_rate_limits")) return { request_count: 1 };
+          return null;
+        },
+        async run() {
+          if (sql.includes("UPDATE approved_media_files")) downloadCount++;
+          return { success: true, meta: { changes: 1 } };
+        },
+      };
+    },
+  };
+  const response = await worker.fetch(new Request("https://example.test/api/v1/download/999"), { DB: db });
+  assert.equal(response.status, 404);
+  assert.equal(downloadCount, 0);
 });
