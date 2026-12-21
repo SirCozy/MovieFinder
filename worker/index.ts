@@ -1015,8 +1015,8 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
          AND (? IS NULL OR r.external_id=?)
          AND (? IS NULL OR r.provider=?)`
     ).bind(...identifiers, mediaType, mediaType, externalId, externalId,
-      mediaType === 'anime' ? 'anilist' : mediaType ? 'tmdb' : null,
-      mediaType === 'anime' ? 'anilist' : mediaType ? 'tmdb' : null).all<{identifier:string;filename:string;file_id:number}>();
+      mediaType === 'anime' ? 'anilist' : null,
+      mediaType === 'anime' ? 'anilist' : null).all<{identifier:string;filename:string;file_id:number}>();
     for (const row of approvedFiles.results || []) {
       if (!approvedFileMap.has(row.identifier)) approvedFileMap.set(row.identifier, new Map());
       approvedFileMap.get(row.identifier)!.set(row.filename, Number(row.file_id));
