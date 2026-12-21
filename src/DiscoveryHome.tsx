@@ -35,7 +35,7 @@ function ShelfGrid({ shelf, onOpen, onAnime, onViewAll, expanded = false }: {
   return <section className="discover-shelf">
     <div className="discover-shelf-heading">
       <div><small>{shelf.eyebrow}</small><h2>{shelf.title}</h2></div>
-      <button onClick={onViewAll}>{expanded ? 'Back to Discover' : shelf.anime ? 'Explore all anime' : 'View all'} </button>
+      {!expanded && <button onClick={onViewAll}>{shelf.anime ? 'Explore all anime' : 'View all'}</button>}
     </div>
     {items.length ? <div className="grid discover-grid">{items.map((item, index) =>
       <DiscoveryCard key={item.id} item={item} index={index} anime={shelf.anime} onOpen={onOpen} onAnime={onAnime}/>
