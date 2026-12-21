@@ -1535,6 +1535,7 @@ async function discoverHome(env:Env):Promise<Response> {
     try {
       const evidence=JSON.parse(row.evidence_json);
       if(evaluateRights(evidence).availability_status!=='free_verified')continue;
+      if(!archiveDownloadUrl(row.identifier,row.filename))continue;
       const title=String(evidence.title||evidence.work_title||'').trim();
       if(!title)continue;
       const reviewId=Number(row.review_id);
@@ -1566,6 +1567,7 @@ async function verifiedAnimeFiles(url: URL, env: Env): Promise<Response> {
     let evidence: any = {};
     try { evidence = JSON.parse(row.evidence_json); } catch { continue; }
     if (evaluateRights(evidence).availability_status !== 'free_verified') continue;
+    if (!archiveDownloadUrl(row.identifier, row.filename)) continue;
     const key = String(row.review_id);
     if (!grouped.has(key)) grouped.set(key, {
       id: 'anilist-' + row.external_id, anilist_id: Number(row.external_id),
