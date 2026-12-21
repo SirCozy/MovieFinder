@@ -1231,7 +1231,7 @@ async function searchDownloadCandidates(url: URL, env: Env) {
   const externalId = (url.searchParams.get("external_id") || "").trim() || null;
   if (requestedType && !mediaType) return error("Invalid media type.", 422);
   if (mediaType === "anime" && (!externalId || !/^[1-9][0-9]{0,9}$/.test(externalId))) return error("Anime source checks require the AniList ID.", 422);
-  if (query.length < 2 || query.length > 120 || (year && !/^(18|19|20|21)\\d{2}$/.test(year))) return error("Enter a valid title and optional four-digit release year.", 422);
+  if (query.length < 2 || query.length > 120 || (year && !/^(18|19|20|21)\d{2}$/.test(year))) return error("Enter a valid title and optional four-digit release year.", 422);
   const [archive, loc, commons] = await Promise.allSettled([
     searchInternetArchiveCandidates(query, year, env, mediaType, externalId),
     searchLibraryOfCongressCandidates(query, year),
