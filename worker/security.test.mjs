@@ -770,7 +770,7 @@ test("Nigeria rule requires evidence of authorized publication or unpublished cr
   const rule = { territory: "NG", work_category: "audiovisual", term_years: 50, counting_basis: "authorized_publication_or_creation_if_unpublished", legal_basis: "Copyright Act 2022 s19(1)(c)", source_url: "https://www.copyright.gov.ng/CopyrightAct/CopyrightAct2023FinalPublication1.pdf" };
   const base = { territory: "NG", workCategory: "audiovisual", currentYear: 2026, rule, originalWorkVerified: true };
   assert.equal(evaluateTerritoryEligibility({ ...base, candidateReleaseYear: 1968 }).status, "evidence_required");
-  assert.equal(evaluateTerritoryEligibility({ ...base, neverPublished: true, creationYear: 1975 }).status, "eligible_candidate");
+  assert.equal(evaluateTerritoryEligibility({ ...base, notMadePublicWithinTerm: true, creationYear: 1975 }).status, "eligible_candidate");
   assert.equal(evaluateTerritoryEligibility({ ...base, firstAuthorizedPublicationYear: 1975, publicationAuthorized: false }).status, "evidence_required");
   assert.equal(evaluateTerritoryEligibility({ ...base, firstAuthorizedPublicationYear: 1975, publicationAuthorized: true, originalWorkVerified: false }).reason_code, "original_work_not_verified");
 });
