@@ -1453,7 +1453,7 @@ async function submitRightsReport(request: Request, env: Env): Promise<Response>
   const originalReportId=payload?.original_report_id==null?null:Number(payload.original_report_id);
   if(!['copyright','counter_notice'].includes(reportType))return error('Choose a valid rights report type.',422);
   if(!workTitle||workTitle.length>180||!reporterName||reporterName.length>120||!reporterContact||reporterContact.length>254)return error('Complete the work title and reporter contact details.',422);
-  if(authorityEvidence.length<10||authorityEvidence.length>3000||signedStatement.length<20||signedStatement.length>3000)return error('Ownership evidence and a signed statement are required.',422);
+  if(authorityEvidence.length<10||authorityEvidence.length>3000||signedStatement.length<20||signedStatement.length>3000||!signedStatement.toLowerCase().includes(reporterName.toLowerCase()))return error('Ownership evidence and a signed statement containing your typed name are required.',422);
   if(movieFinderUrl.length>1000||sourceUrl.length>1000||(!movieFinderUrl&&!sourceUrl))return error('Provide at least one exact MovieFinder or original source URL.',422);
   const validUrl=(value:string)=>{try{const u=new URL(value);return u.protocol==='https:'||u.protocol==='http:';}catch{return false;}};
   if((movieFinderUrl&&!validUrl(movieFinderUrl))||(sourceUrl&&!validUrl(sourceUrl)))return error('Enter valid URLs.',422);
@@ -1486,6 +1486,8 @@ async function adminRightsReports(request:Request,env:Env):Promise<Response>{
   if(!Number.isInteger(id)||id<1||!['review','disable','restore','reject'].includes(action)||!reviewer||reviewer.length>120||!notes||notes.length>2000)return error('A valid report, action, reviewer and decision notes are required.',422);
   const report=await env.DB.prepare('SELECT * FROM rights_reports WHERE id=?').bind(id).first<any>();if(!report)return error('Rights report not found.',404);
   const previous=String(report.status);let next=previous;
+  if(action==='disable'&&['rejected','restored'].includes(previous))return error('This report is closed and cannot be disabled again.',409);
+  if(action==='reject'&&previous==='disabled')return error('Restore the link before rejecting a disabled report.',409);
   if(action==='review'){if(previous==='pending')next='under_review';}
   if(action==='disable'){
     if(report.report_type==='counter_notice')return error('A counter-notice cannot disable a link. Review it as a request to restore the original report.',409);
