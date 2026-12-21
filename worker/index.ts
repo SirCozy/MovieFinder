@@ -923,7 +923,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
   search.searchParams.set("page", "1");
   search.searchParams.set("output", "json");
 
-  const response = await fetch(search, { signal: AbortSignal.timeout(7000) });
+  const response = await fetch(search, { signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error("Internet Archive returned an error.");
   const payload = await response.json() as any;
   const docs = Array.isArray(payload?.response?.docs) ? payload.response.docs : [];
@@ -951,31 +951,22 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
       - (yearMismatch ? 120 : 0)
       - (trailerCollection ? 80 : 0);
     return [{ doc, identifier, title, candidateYear, yearMismatch, collections, score, trailerCollection }];
-  }).sort((a: any, b: any) => b.score - a.score).slice(0, 10);
+  }).sort((a: any, b: any) => b.score - a.score).slice(0, 6);
 
-  // Fetch metadata only for the top candidates, with bounded parallelism.
-  const metadataResults: Array<{ candidate: any; metadata: any | null; metadata_error: string | null }> = new Array(ranked.length);
-  let nextIndex = 0;
-  const worker = async () => {
-    while (true) {
-      const index = nextIndex++;
-      if (index >= ranked.length) return;
-      const candidate = ranked[index];
-      try {
-        const metaResponse = await fetch(`https://archive.org/metadata/${encodeURIComponent(candidate.identifier)}`, {
-          signal: AbortSignal.timeout(6000),
-        });
-        if (!metaResponse.ok) {
-          metadataResults[index] = { candidate, metadata: null, metadata_error: `metadata_http_${metaResponse.status}` };
-          continue;
-        }
-        metadataResults[index] = { candidate, metadata: await metaResponse.json(), metadata_error: null };
-      } catch {
-        metadataResults[index] = { candidate, metadata: null, metadata_error: "metadata_timeout_or_network_error" };
+  // Fetch the small candidate set concurrently. Each upstream call is independently bounded.
+  const metadataResults = await Promise.all(ranked.map(async (candidate: any) => {
+    try {
+      const metaResponse = await fetch(`https://archive.org/metadata/${encodeURIComponent(candidate.identifier)}`, {
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!metaResponse.ok) {
+        return { candidate, metadata: null, metadata_error: `metadata_http_${metaResponse.status}` };
       }
+      return { candidate, metadata: await metaResponse.json(), metadata_error: null };
+    } catch {
+      return { candidate, metadata: null, metadata_error: "metadata_timeout_or_network_error" };
     }
-  };
-  await Promise.all(Array.from({ length: Math.min(4, ranked.length) }, () => worker()));
+  }));
 
   const withFiles = metadataResults.map(({ candidate, metadata, metadata_error }) => {
     const files = candidateVideoFiles(metadata?.files || []);
@@ -1001,29 +992,35 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
     return { candidate, files, runtimeSeconds, license, reason };
   });
 
-  // Only persisted file rows tied to an approved review can unlock downloads.
+  // A missing/unmigrated preview D1 table must not hide catalogue candidates.
+  // Fail closed for downloads, but preserve search results and report the lookup problem.
   const identifiers = withFiles.map(item => item.candidate.identifier);
   const approvedFileMap = new Map<string, Map<string, number>>();
+  let approvalLookupError: string | null = null;
   if (identifiers.length) {
-    const placeholders = identifiers.map(() => "?").join(",");
-    const approvedFiles = await env.DB.prepare(
-      `SELECT r.identifier, f.filename, f.id AS file_id FROM rights_reviews r
-       JOIN approved_media_files f ON f.review_id=r.id
-       WHERE r.source='internet_archive' AND r.identifier IN (${placeholders})
-         AND r.review_status='approved' AND r.availability_status='free_verified'
-         AND (? IS NULL OR r.media_type=?)
-         AND (? IS NULL OR r.external_id=? OR (r.external_id IS NULL AND r.provider IS NULL))
-         AND (? IS NULL OR r.provider=? OR (r.external_id IS NULL AND r.provider IS NULL))`
-    ).bind(...identifiers, mediaType, mediaType, externalId, externalId,
-      externalId ? (mediaType === 'anime' ? 'anilist' : 'tmdb') : null,
-      externalId ? (mediaType === 'anime' ? 'anilist' : 'tmdb') : null).all<{identifier:string;filename:string;file_id:number}>();
-    for (const row of approvedFiles.results || []) {
-      if (!approvedFileMap.has(row.identifier)) approvedFileMap.set(row.identifier, new Map());
-      approvedFileMap.get(row.identifier)!.set(row.filename, Number(row.file_id));
+    try {
+      const placeholders = identifiers.map(() => "?").join(",");
+      const approvedFiles = await env.DB.prepare(
+        `SELECT r.identifier, f.filename, f.id AS file_id FROM rights_reviews r
+         JOIN approved_media_files f ON f.review_id=r.id
+         WHERE r.source='internet_archive' AND r.identifier IN (${placeholders})
+           AND r.review_status='approved' AND r.availability_status='free_verified'
+           AND (? IS NULL OR r.media_type=?)
+           AND (? IS NULL OR r.external_id=? OR (r.external_id IS NULL AND r.provider IS NULL))
+           AND (? IS NULL OR r.provider=? OR (r.external_id IS NULL AND r.provider IS NULL))`
+      ).bind(...identifiers, mediaType, mediaType, externalId, externalId,
+        externalId ? (mediaType === 'anime' ? 'anilist' : 'tmdb') : null,
+        externalId ? (mediaType === 'anime' ? 'anilist' : 'tmdb') : null).all<{identifier:string;filename:string;file_id:number}>();
+      for (const row of approvedFiles.results || []) {
+        if (!approvedFileMap.has(row.identifier)) approvedFileMap.set(row.identifier, new Map());
+        approvedFileMap.get(row.identifier)!.set(row.filename, Number(row.file_id));
+      }
+    } catch {
+      approvalLookupError = "approved_file_lookup_unavailable";
     }
   }
 
-  return withFiles.map(({ candidate, files, runtimeSeconds, license, reason }) => {
+  const results = withFiles.map(({ candidate, files, runtimeSeconds, license, reason, metadata_error }) => {
     const fileIds = approvedFileMap.get(candidate.identifier) || new Map<string, number>();
     const reviewedFiles = files.map(file => ({
       ...file,
@@ -1039,7 +1036,8 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
       runtime_seconds: runtimeSeconds,
       file_count: reviewedFiles.length,
       score: candidate.score,
-      rejection_reason: verified ? null : reason || (fileIds.size ? "approved_file_not_in_current_archive_listing" : "rights_review_required"),
+      rejection_reason: verified ? null : approvalLookupError || reason || (fileIds.size ? "approved_file_not_in_current_archive_listing" : "rights_review_required"),
+      metadata_error: metadata_error || null,
       approved: verified,
       license_metadata: license,
       license_review_status: verified ? "approved" : "candidate_requires_human_review",
@@ -1051,6 +1049,11 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
       source_page: `https://archive.org/details/${encodeURIComponent(candidate.identifier)}`,
     };
   });
+  return {
+    results,
+    metadata_failures: withFiles.filter(item => Boolean(item.metadata_error)).length,
+    approval_lookup_error: approvalLookupError,
+  };
 }
 async function searchLibraryOfCongressCandidates(query: string, year: string) {
   const search = new URL("https://www.loc.gov/film-and-videos/");
