@@ -508,6 +508,7 @@ async function searchTMDBCatalog(query: string, type: "movie" | "tv", env: Env, 
   endpoint.searchParams.set("page", String(page));
   const response = await fetch(endpoint, {
     headers: { Accept: "application/json", Authorization: `Bearer ${env.TMDB_API_KEY}` },
+    signal: AbortSignal.timeout(5000),
   });
   if (!response.ok) return error("TMDB search is temporarily unavailable. Please try again.", 502);
   const payload = await response.json() as Record<string, any>;
@@ -549,7 +550,7 @@ async function getCatalogTitle(url: URL, env: Env): Promise<Response> {
   const endpoint = new URL(`https://api.themoviedb.org/3/${type}/${id}`);
   endpoint.searchParams.set("language", "en-US");
   endpoint.searchParams.set("append_to_response", "credits");
-  const response = await fetch(endpoint, { headers: { Accept: "application/json", Authorization: `Bearer ${env.TMDB_API_KEY}` } });
+  const response = await fetch(endpoint, { headers: { Accept: "application/json", Authorization: `Bearer ${env.TMDB_API_KEY}` }, signal: AbortSignal.timeout(5000) });
   if (response.status === 404) return error("This title could not be found.", 404);
   if (!response.ok) return error("Movie metadata provider returned an error.", 502);
   const item = await response.json() as Record<string, any>;
@@ -884,7 +885,7 @@ async function searchMovies(url: URL, env: Env) {
   endpoint.searchParams.set("query", query);
   endpoint.searchParams.set("page", String(page));
   endpoint.searchParams.set("include_adult", "false");
-  const response = await fetch(endpoint, { headers: { Authorization: `Bearer ${env.TMDB_API_KEY}` } });
+  const response = await fetch(endpoint, { headers: { Authorization: `Bearer ${env.TMDB_API_KEY}` }, signal: AbortSignal.timeout(5000) });
   if (!response.ok) return error("Movie metadata provider returned an error.", 502);
   const payload = await response.json() as Record<string, any>;
   return json({
@@ -923,6 +924,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
   search.searchParams.set("page", "1");
   search.searchParams.set("output", "json");
 
+  const archiveDeadline = Date.now() + 8000;
   const response = await fetch(search, { signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error("Internet Archive returned an error.");
   const payload = await response.json() as any;
@@ -953,11 +955,13 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
     return [{ doc, identifier, title, candidateYear, yearMismatch, collections, score, trailerCollection }];
   }).sort((a: any, b: any) => b.score - a.score).slice(0, 6);
 
-  // Fetch the small candidate set concurrently. Each upstream call is independently bounded.
+  // Fetch the small candidate set concurrently. Each request has its own timeout,
+  // and the shared deadline caps the complete Archive search + metadata phase.
+  const metadataTimeoutMs = Math.max(1, Math.min(5000, archiveDeadline - Date.now()));
   const metadataResults = await Promise.all(ranked.map(async (candidate: any) => {
     try {
       const metaResponse = await fetch(`https://archive.org/metadata/${encodeURIComponent(candidate.identifier)}`, {
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(metadataTimeoutMs),
       });
       if (!metaResponse.ok) {
         return { candidate, metadata: null, metadata_error: `metadata_http_${metaResponse.status}` };
@@ -1506,7 +1510,7 @@ async function fetchDiscoverTMDB(path:string, env:Env, type:'movie'|'tv'):Promis
     endpoint.searchParams.set(type==='movie'?'primary_release_date.gte':'first_air_date.gte',past); endpoint.searchParams.set(type==='movie'?'primary_release_date.lte':'first_air_date.lte',today);
     endpoint.searchParams.set('sort_by','popularity.desc'); endpoint.searchParams.set('include_adult','false');
   }
-  const response = await fetch(endpoint,{headers:{Accept:'application/json',Authorization:'Bearer '+env.TMDB_API_KEY}});
+  const response = await fetch(endpoint,{headers:{Accept:'application/json',Authorization:'Bearer '+env.TMDB_API_KEY},signal:AbortSignal.timeout(5000)});
   if (!response.ok) throw new Error('TMDB discovery request failed');
   const payload = await response.json() as any;
   return (Array.isArray(payload.results)?payload.results:[]).map((item:any)=>{
@@ -1519,7 +1523,7 @@ async function fetchDiscoverTMDB(path:string, env:Env, type:'movie'|'tv'):Promis
 async function fetchDiscoverPopular(env:Env):Promise<DiscoverTitle[]> {
   if(!env.TMDB_API_KEY)return [];
   const endpoint=new URL('https://api.themoviedb.org/3/trending/all/week'); endpoint.searchParams.set('language','en-US');
-  const response=await fetch(endpoint,{headers:{Accept:'application/json',Authorization:'Bearer '+env.TMDB_API_KEY}});
+  const response=await fetch(endpoint,{headers:{Accept:'application/json',Authorization:'Bearer '+env.TMDB_API_KEY},signal:AbortSignal.timeout(5000)});
   if(!response.ok)throw new Error('TMDB popular feed unavailable');
   const payload=await response.json() as any;
   return (Array.isArray(payload.results)?payload.results:[]).map((item:any)=>{
