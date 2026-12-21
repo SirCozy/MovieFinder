@@ -163,7 +163,7 @@ async function discoverProviders(request: Request, env: ProviderEnv, mediaType: 
         attribution: { label: "Streaming availability by Watchmode", url: "https://www.watchmode.com/" },
       }, 200, true);
     } catch {
-      return json({ status: "temporarily_unavailable", territory, providers: [], message: "Streaming availability could not be checked right now. Please try again later." }, 200, true);
+      return json({ status: "temporarily_unavailable", territory, providers: [], detail: "Streaming availability could not be checked right now. Please try again later.", message: "Streaming availability could not be checked right now. Please try again later." }, 503);
     }
   });
 }
@@ -184,6 +184,11 @@ async function recordProviderClick(request: Request, env: ProviderEnv): Promise<
 export async function handleProviderRequest(request: Request, env: ProviderEnv): Promise<Response | null> {
   const url = new URL(request.url);
   if (url.pathname === "/api/v1/providers/click" && request.method === "POST") {
+    const limited = await enforceProviderLimit(request, env);
+    if (limited) {
+      try { await recordProviderTraffic(env, url.pathname, limited.status); } catch { /* Best effort. */ }
+      return limited;
+    }
     const response = await recordProviderClick(request, env);
     try { await recordProviderTraffic(env, url.pathname, response.status); } catch { /* Analytics must not break the response. */ }
     return response;
