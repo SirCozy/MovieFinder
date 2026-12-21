@@ -232,7 +232,7 @@ export default function AdminDashboard() {
 
 <section className="admin-panel sponsor-admin">
           <div className="admin-panel-title"><div><ShieldAlert/><h2>Download rights reviews</h2></div><small>FILE-SPECIFIC APPROVAL</small></div>
-          <p className="admin-empty">Only approve a file after checking the actual rights holder or authoritative license, confirming that the license covers this exact file, and inspecting the media. Approval enables direct links only for the filenames entered below.</p>
+          <p className="admin-empty">Only approve a file after confirming the exact original work, the rights holder's authority, and the selected files. CC0 and CC BY must match the canonical license URL on the Archive record; CC BY also needs complete attribution. Public Domain Mark is supporting evidence only, never a license.</p>
           <form className="sponsor-form" onSubmit={saveRightsReview}>
             <label>Source<select value={rightsDraft.source} onChange={e=>setRightsDraft({...rightsDraft,source:e.target.value})}><option value="internet_archive">Internet Archive</option></select></label>
             <label>Media type<select value={rightsDraft.media_type} onChange={e=>{const media_type=e.target.value;setRightsDraft({...rightsDraft,media_type,provider:media_type==="anime"?"anilist":"tmdb"});}}><option value="movie">Movie</option><option value="tv">TV show</option><option value="anime">Anime</option></select></label>
