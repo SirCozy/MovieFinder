@@ -270,3 +270,12 @@
 .rights-report-confirmation,.source-external-notice{font-size:11px;line-height:1.6;color:#d7c39e;background:#191b25;border:1px solid #ffffff1c;border-radius:7px;padding:11px;margin:10px 0}.rights-report-item{align-items:flex-start!important;gap:16px!important}.rights-report-item>div:first-child{min-width:0;flex:1}.rights-report-item a{display:inline-block;color:#d9b578;font-size:11px;margin:7px 10px 0 0;overflow-wrap:anywhere}.rights-report-item p{font-size:12px;line-height:1.6;color:#bbb;overflow-wrap:anywhere}.rights-report-item details{margin-top:10px;color:#d9b578;font-size:11px}.rights-report-actions{display:flex;flex-wrap:wrap;gap:6px;max-width:180px}.rights-report-actions button{font-size:10px;padding:7px 9px}.rights-report-actions button:disabled{opacity:.4;cursor:not-allowed}@media(max-width:700px){.rights-report-item{flex-direction:column;align-items:stretch!important}.rights-report-actions{max-width:none}}
 
 .rights-reviewer-fields{display:grid;grid-template-columns:1fr 2fr;gap:12px;margin:14px 0}.rights-reviewer-fields label{display:grid;gap:6px;color:#aaa;font-size:11px}.rights-reviewer-fields input{min-width:0;background:#090b12;border:1px solid #ffffff25;border-radius:7px;padding:10px;color:#fff}@media(max-width:700px){.rights-reviewer-fields{grid-template-columns:1fr}}
+
+
+/* Control Room section navigation */
+.admin-tabs{display:flex;gap:10px;margin:0 0 22px;padding:8px;background:var(--panel,rgba(255,255,255,.04));border:1px solid var(--line,rgba(255,255,255,.1));border-radius:14px;width:fit-content}
+.admin-tabs button{display:flex;align-items:center;gap:8px;border:0;border-radius:9px;padding:10px 14px;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.admin-tabs button.active{background:var(--accent,rgba(255,255,255,.12));font-weight:700}
+.admin-tab-count{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 5px;border-radius:20px;background:#a33;color:white;font-size:12px}
+.rights-reports-panel{scroll-margin-top:20px}
+@media(max-width:560px){.admin-tabs{width:100%}.admin-tabs button{flex:1;justify-content:center}}

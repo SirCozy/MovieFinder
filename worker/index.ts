@@ -1444,6 +1444,10 @@ async function searchDownloadCandidates(url: URL, env: Env, requesterTerritory: 
   if (requestedType && !mediaType) return error("Invalid media type.", 422);
   if (mediaType === "anime" && (!externalId || !/^[1-9][0-9]{0,9}$/.test(externalId))) return error("Anime source checks require the AniList ID.", 422);
   if (query.length < 2 || query.length > 120 || (year && !/^(18|19|20|21)\d{2}$/.test(year))) return error("Enter a valid title and optional four-digit release year.", 422);
+  if (externalId && (mediaType === "movie" || mediaType === "tv")) {
+    const blockedTitle = await env.DB.prepare("SELECT id FROM rights_source_blocks WHERE provider='tmdb' AND provider_item_id=? AND active=1 LIMIT 1").bind(externalId).first<{id:number}>();
+    if (blockedTitle) return json({ provider_status: { internet_archive: "available", library_of_congress: "available", wikimedia_commons: "available" }, provider_errors: {}, results: [], note: "This title's MovieFinder source links are temporarily disabled while a rights report is reviewed." });
+  }
   const [archive, loc, commons] = await Promise.allSettled([
     searchInternetArchiveCandidates(query, year, env, mediaType, externalId, requesterTerritory),
     searchLibraryOfCongressCandidates(query, year),
@@ -1511,6 +1515,10 @@ async function analytics(request: Request, env: Env) {
   await env.DB.prepare("INSERT INTO usage_events (event_name, anonymous_session_id) VALUES (?, ?)").bind(eventName, session).run();
   return json({ status: "accepted" }, 202);
 }
+export function getRequestTerritory(request: Request): string | null {
+  const country = (request as Request & { cf?: { country?: string } }).cf?.country || "";
+  return /^[A-Z]{2}$/.test(country) ? country : null;
+}
 async function submitRightsReport(request: Request, env: Env): Promise<Response> {
   let payload:any; try { payload=await request.json(); } catch { return error('Invalid JSON body.',400); }
   const reportType=String(payload?.report_type||'').trim(), workTitle=String(payload?.work_title||'').trim();
@@ -1521,19 +1529,24 @@ async function submitRightsReport(request: Request, env: Env): Promise<Response>
   if(!['copyright','counter_notice'].includes(reportType))return error('Choose a valid rights report type.',422);
   if(!workTitle||workTitle.length>180||!reporterName||reporterName.length>120||!reporterContact||reporterContact.length>254)return error('Complete the work title and reporter contact details.',422);
   if(authorityEvidence.length<10||authorityEvidence.length>3000||signedStatement.length<20||signedStatement.length>3000||!signedStatement.toLowerCase().includes(reporterName.toLowerCase()))return error('Ownership evidence and a signed statement containing your typed name are required.',422);
-  if(movieFinderUrl.length>1000||sourceUrl.length>1000||(!movieFinderUrl&&!sourceUrl))return error('Provide at least one exact MovieFinder or original source URL.',422);
+  if(movieFinderUrl.length>1000||sourceUrl.length>1000||!movieFinderUrl)return error('A MovieFinder page or download URL is required. The original source URL is optional.',422);
   const validUrl=(value:string)=>{try{const u=new URL(value);return u.protocol==='https:'||u.protocol==='http:';}catch{return false;}};
   if((movieFinderUrl&&!validUrl(movieFinderUrl))||(sourceUrl&&!validUrl(sourceUrl)))return error('Enter valid URLs.',422);
   if(reportType==='counter_notice'&&(!Number.isInteger(originalReportId)||!originalReportId))return error('A counter-notice must reference the original report.',422);
-  if(reportType==='counter_notice'){const original=await env.DB.prepare("SELECT id FROM rights_reports WHERE id=? AND report_type='copyright'").bind(originalReportId).first<{id:number}>();if(!original)return error('The original copyright report could not be found.',404);}
+  let originalTarget:any=null;
+  if(reportType==='counter_notice'){originalTarget=await env.DB.prepare("SELECT id,file_id,provider,provider_item_id FROM rights_reports WHERE id=? AND report_type='copyright'").bind(originalReportId).first<any>();if(!originalTarget)return error('The original copyright report could not be found.',404);}
   let fileId:number|null=null,provider:string|null=null,providerItemId:string|null=null,targetType='title_listing';
-  if(movieFinderUrl){const parsed=new URL(movieFinderUrl),prefix='/api/v1/download/';if(parsed.pathname.startsWith(prefix)){const raw=parsed.pathname.slice(prefix.length);if(/^[1-9][0-9]{0,14}$/.test(raw)){fileId=Number(raw);targetType='moviefinder_file';}}}
+  if(movieFinderUrl){
+    const parsed=new URL(movieFinderUrl),prefix='/api/v1/download/';
+    if(parsed.pathname.startsWith(prefix)){const raw=parsed.pathname.slice(prefix.length);if(/^[1-9][0-9]{0,14}$/.test(raw)){fileId=Number(raw);targetType='moviefinder_file';}}
+    else {const titleMatch=parsed.pathname.match(/^\/movie\/(?:tmdb-(?:movie|tv)-)?([1-9][0-9]{0,11})(?:-|$)/);if(titleMatch){provider='tmdb';providerItemId=titleMatch[1];targetType='title_listing';}}
+  }
   if(sourceUrl){const parsed=new URL(sourceUrl),host=parsed.hostname.toLowerCase();
     if(host==='archive.org'||host==='www.archive.org'){const parts=parsed.pathname.split('/').filter(Boolean),identifier=parts[1]||'';if((parts[0]==='details'||parts[0]==='download')&&/^[A-Za-z0-9._-]{1,200}$/.test(identifier)){provider='internet_archive';providerItemId=identifier;if(!fileId)targetType='external_source';}}
     else if(host==='commons.wikimedia.org'){const parts=parsed.pathname.split('/').filter(Boolean),fileTitle=decodeURIComponent(parts.slice(1).join('/'));if(parts[0]==='wiki'&&/^File:[^?#]{1,200}$/i.test(fileTitle)){provider='wikimedia_commons';providerItemId=fileTitle;if(!fileId)targetType='external_source';}}
     else if(host==='loc.gov'||host==='www.loc.gov'){provider='library_of_congress';providerItemId='www.loc.gov'+parsed.pathname.replace(/\/$/,'');if(!fileId)targetType='external_source';}
   }
-  if(!fileId&&!providerItemId)return error('Provide an exact MovieFinder download URL or a supported Internet Archive / Wikimedia Commons source URL so the reported link can be identified.',422);
+  if(!fileId&&!providerItemId)return error('Use a MovieFinder title page, approved download URL, or supported original source URL.',422);
   if(reportType==='counter_notice'&&(Number(originalTarget.file_id||0)!==Number(fileId||0)||(originalTarget.provider||null)!==provider||(originalTarget.provider_item_id||null)!==providerItemId))return error('The counter-notice target must match the original report exactly.',422);
   const inserted=await env.DB.prepare('INSERT INTO rights_reports (report_type,original_report_id,moviefinder_url,source_url,work_title,reporter_name,reporter_contact,authority_evidence,signed_statement,target_type,provider,provider_item_id,file_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(reportType,originalReportId,movieFinderUrl||null,sourceUrl||null,workTitle,reporterName,reporterContact,authorityEvidence,signedStatement,targetType,provider,providerItemId,fileId).run();
   const id=Number(inserted.meta?.last_row_id||0);if(!id)return error('The report could not be saved. Please try again.',500);
@@ -1951,7 +1964,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
     if ((url.pathname === "/api/v1/anime/search" || url.pathname === "/api/v1/anime/featured") && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchAniListAnime(url)).catch(() => error("Anime search is temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/catalog/title" && request.method === "GET") return cacheWorkerResponse(request, 300, () => getCatalogTitle(url, env)).catch(() => error("Title details are temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/movies/search" && request.method === "GET") return searchMovies(url, env);
-    if (url.pathname === "/api/v1/download-candidates" && request.method === "GET") { const country = request.headers.get("CF-IPCountry") || ""; const territory = /^[A-Z]{2}$/.test(country) ? country : null; return searchDownloadCandidates(url, env, territory); }
+    if (url.pathname === "/api/v1/download-candidates" && request.method === "GET") { return searchDownloadCandidates(url, env, getRequestTerritory(request)); }
     if (url.pathname === "/api/v1/subtitles/search" && request.method === "GET") return searchOpenSubtitles(url, env);
     if (url.pathname === "/api/v1/subtitles/download" && request.method === "POST") return createSubtitleDownload(request, env);
     if (url.pathname === "/api/v1/analytics/events" && request.method === "POST") return analytics(request, env);

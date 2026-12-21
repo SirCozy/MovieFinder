@@ -839,10 +839,12 @@ test("Nigeria territory eligibility is surfaced as a screening hint and never ap
     },
   };
   try {
-    const response = await worker.fetch(new Request(
+    const territoryRequest = new Request(
       "https://example.test/api/v1/download-candidates?query=Old%20Film&year=1968&type=movie&external_id=103",
-      { headers: { "CF-IPCountry": "NG", "CF-Connecting-IP": "192.0.2.77" } },
-    ), { DB: db });
+      { headers: { "CF-Connecting-IP": "192.0.2.77" } },
+    );
+    Object.defineProperty(territoryRequest, "cf", { value: { country: "NG" } });
+    const response = await worker.fetch(territoryRequest, { DB: db });
     const payload = await response.json();
     assert.equal(response.status, 200);
     const candidate = payload.results.find(item => item.identifier === "old-film-ng-eligibility-test");
@@ -1141,7 +1143,7 @@ test("public rights reports require an actionable source target and are stored w
     },
   };
   const payload = {
-    report_type: "copyright", moviefinder_url: "", source_url: "https://archive.org/details/sample-film",
+    report_type: "copyright", moviefinder_url: "https://moviefinder.example/movie/tmdb-movie-103-sample-film", source_url: "https://archive.org/details/sample-film",
     work_title: "Sample Film", reporter_name: "Rights Holder", reporter_contact: "rights@example.com",
     authority_evidence: "Official rights-holder documentation: https://example.com/rights",
     signed_statement: "I have a good-faith belief that this use is not authorised. I confirm these details are accurate. Rights Holder.",

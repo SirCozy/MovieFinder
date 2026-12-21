@@ -30,6 +30,7 @@ export default function AdminDashboard() {
   const [sponsors, setSponsors] = useState<Sponsor[]>([]);
   const [feedback, setFeedback] = useState<Feedback[]>([]);
   const [rightsReports, setRightsReports] = useState<RightsReport[]>([]);
+  const [adminTab, setAdminTab] = useState<"overview"|"rights">("overview");
   const [rightsActionBusy, setRightsActionBusy] = useState(false);
   const [rightsReviewer, setRightsReviewer] = useState('');
   const [rightsDecisionNotes, setRightsDecisionNotes] = useState('');
@@ -190,9 +191,10 @@ export default function AdminDashboard() {
     </header>
     <main className="admin-main">
       <div className="admin-title">
-        <div><small>CONTROL ROOM</small><h1>Usage overview</h1><p>Understand usage and voluntary support for MovieFinder.</p></div>
+        <div><small>CONTROL ROOM</small><h1>{adminTab === "rights" ? "Rights & Takedowns" : "Usage overview"}</h1><p>{adminTab === "rights" ? "Review copyright reports, counter-notices and link enforcement." : "Understand usage and voluntary support for MovieFinder."}</p></div>
         <button className="admin-refresh" onClick={() => loadAnalytics()} disabled={loading || authMode !== "github"}><RefreshCw size={16}/> Refresh</button>
       </div>
+      {data && <nav className="admin-tabs" aria-label="Control Room sections"><button className={adminTab === "overview" ? "active" : ""} aria-current={adminTab === "overview" ? "page" : undefined} onClick={() => setAdminTab("overview")}>Overview</button><button className={adminTab === "rights" ? "active" : ""} aria-current={adminTab === "rights" ? "page" : undefined} onClick={() => setAdminTab("rights")}>Rights Reports{rightsReports.some(report=>report.status==="pending") ? <span className="admin-tab-count">{rightsReports.filter(report=>report.status==="pending").length}</span> : null}</button></nav>}
       {!data && <section className="admin-login">
         <KeyRound size={22}/>
         <h2>Admin access</h2>
@@ -203,7 +205,7 @@ export default function AdminDashboard() {
         {error && <p className="admin-error">{error}</p>}
       </section>}
       {data && <>
-        <section className="admin-stats">
+        {adminTab === "overview" && <><section className="admin-stats">
           <article><Activity/><span>Total tracked events</span><strong>{data.total_events.toLocaleString()}</strong></article>
           <article><Users/><span>Anonymous sessions</span><strong>{data.unique_anonymous_sessions.toLocaleString()}</strong></article>
           <article><CalendarDays/><span>Days with activity</span><strong>{data.daily_events.length}</strong></article>
@@ -249,14 +251,15 @@ export default function AdminDashboard() {
           <div className="sponsor-list">{reports?.daily_reports.length ? reports.daily_reports.map(item=><article key={item.report_date}><div><b>{item.report_date}</b><small>{item.total_events.toLocaleString()} events · {item.unique_sessions.toLocaleString()} sessions · {item.api_total.toLocaleString()} API requests</small><small>{item.rate_limit_blocks.toLocaleString()} rate-limit blocks · {item.filtered_automated_events.toLocaleString()} filtered automated events</small></div></article>) : <p className="admin-empty">No daily snapshots yet. The first report will be saved after the next UTC day closes.</p>}</div>
         </section>
 
-                <section className="admin-panel sponsor-admin rights-reports-panel">
+                </>}
+         {adminTab === "rights" && <section id="rights-reports" className="admin-panel sponsor-admin rights-reports-panel">
 <div className="admin-panel-title"><div><ShieldAlert/><h2>Copyright &amp; Rights Reports</h2></div><small>PRIVATE REVIEW QUEUE · LATEST 100</small></div>
 <p className="admin-empty">Review complaints and counter-notices here. Disabling a MovieFinder link does not remove the original file from its third-party provider. Every decision and enforcement action is recorded.</p>
           <div className="rights-reviewer-fields"><label>Reviewer name<input value={rightsReviewer} onChange={e=>setRightsReviewer(e.target.value)} maxLength={120} placeholder="Your name"/></label><label>Decision notes<input value={rightsDecisionNotes} onChange={e=>setRightsDecisionNotes(e.target.value)} maxLength={2000} placeholder="Reason for the action"/></label></div>
 {rightsActionMessage && <p className="admin-empty" role="status">{rightsActionMessage}</p>}
 <div className="sponsor-list">{rightsReports.length?rightsReports.map(report=><article className="rights-report-item" key={report.id}><div><b>{report.reference} · {report.report_type.replace('_',' ')}</b><small>{report.work_title} · {report.status} · {new Date(report.created_at.replace(' ','T')+'Z').toLocaleString()}</small><small>From: {report.reporter_name} · {report.reporter_contact}</small><small>Target: {report.target_type} {report.file_id?'· file #'+report.file_id:''} {report.provider_item_id?'· '+report.provider+':'+report.provider_item_id:''}</small>{report.moviefinder_url&&<a href={report.moviefinder_url} target="_blank" rel="noreferrer">MovieFinder URL</a>}{report.source_url&&<a href={report.source_url} target="_blank" rel="noreferrer">Original source URL</a>}<p>{report.authority_evidence}</p><p>{report.signed_statement}</p>{report.reviewer_notes&&<small>Latest notes: {report.reviewer_notes}</small>}{report.events?.length ? <details><summary>Audit history ({report.events.length})</summary>{report.events.map((event,index)=><p key={index}><small>{event.event_type} · {event.previous_status||'—'} → {event.new_status||'—'} · {event.reviewer||'system'} · {new Date(event.created_at.replace(' ','T')+'Z').toLocaleString()}</small><br/>{event.notes}</p>)}</details>:null}</div><div className="sponsor-actions rights-report-actions"><button disabled={rightsActionBusy||report.status==='rejected'||report.status==='restored'} onClick={()=>void updateRightsReport(report,'review')}>Review</button><button disabled={rightsActionBusy||report.status==='disabled'||report.status==='rejected'||report.report_type==='counter_notice'} onClick={()=>void updateRightsReport(report,'disable')}>Disable link</button><button disabled={rightsActionBusy||(report.status!=='disabled'&&!(report.report_type==='counter_notice'&&['pending','under_review'].includes(report.status)))} onClick={()=>void updateRightsReport(report,'restore')}>Restore</button><button disabled={rightsActionBusy||report.status==='rejected'} onClick={()=>void updateRightsReport(report,'reject')}>Reject</button></div></article>):<p className="admin-empty">No rights reports have been submitted.</p>}</div>
-</section>
-<section className="admin-panel sponsor-admin">
+</section>}
+{adminTab === "overview" && <><section className="admin-panel sponsor-admin">
           <div className="admin-panel-title"><div><Activity/><h2>Beta feedback</h2></div><small>PRIVATE SUBMISSIONS · LATEST 100</small></div>
           <p className="admin-empty">Feedback sent through the public form. Optional contact emails are shown only when a user chooses to provide one.</p>
           <div className="sponsor-list">{feedback.length ? feedback.map(item=><article className="feedback-admin-item" key={item.id}><div><b>{item.category.replace(/_/g," ")} · #{item.id}</b><small>{new Date(item.created_at.replace(" ","T")+"Z").toLocaleString()} · {item.status}</small><p>{item.message}</p>{item.contact_email && <small>Follow-up: {item.contact_email}</small>}</div></article>) : <p className="admin-empty">No feedback has been submitted yet.</p>}</div>
@@ -317,7 +320,7 @@ export default function AdminDashboard() {
           {sponsorMessage && <p className="admin-empty">{sponsorMessage}</p>}
           <div className="sponsor-list">{sponsors.length?sponsors.map(sponsor=><article key={sponsor.id}><div><b>{sponsor.sponsor_name}</b><small>{sponsor.placement_key} · {sponsor.is_enabled?"Enabled":"Disabled"}</small></div><div className="sponsor-actions"><button disabled={sponsorBusy} onClick={()=>changeSponsor(sponsor,!sponsor.is_enabled)}>{sponsor.is_enabled?"Disable":"Enable"}</button><button disabled={sponsorBusy} aria-label="Delete placement" onClick={()=>deleteSponsor(sponsor.id)}><Trash2 size={14}/></button></div></article>):<p className="admin-empty">No sponsor placements yet.</p>}</div>
         </section>
-        <p className="admin-footnote">Anonymous aggregate analytics only. This dashboard does not identify individual visitors or show their searches.</p>
+        <p className="admin-footnote">Anonymous aggregate analytics only. This dashboard does not identify individual visitors or show their searches.</p></>}
         {error && <p className="admin-error">{error}</p>}
       </>}
       {!data && <p className="admin-footnote">The dashboard is separate from the public movie experience. Analytics will remain empty until the backend is deployed and the app is configured to send events to it.</p>}
