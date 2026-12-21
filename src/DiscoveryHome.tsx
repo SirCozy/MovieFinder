@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Film, ChevronRight } from 'lucide-react';
+import { Film, Languages } from 'lucide-react';
 
 export type DiscoveryItem = {
   id: string; title: string; overview?: string; release_date?: string | null;
@@ -8,17 +8,28 @@ export type DiscoveryItem = {
 };
 type Props = { onOpen: (item: DiscoveryItem) => void; onAnime: () => void };
 type Shelf = { key: string; title: string; eyebrow: string; items: DiscoveryItem[]; anime?: boolean; emptyMessage?: string };
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\\/$/, '');
 
-function ShelfRow({ shelf, onOpen, onAnime }: { shelf: Shelf; onOpen: Props['onOpen']; onAnime: Props['onAnime'] }) {
+function ShelfGrid({ shelf, onOpen, onAnime }: { shelf: Shelf; onOpen: Props['onOpen']; onAnime: Props['onAnime'] }) {
   return <section className="discover-shelf">
-    <div className="discover-shelf-heading"><div><small>{shelf.eyebrow}</small><h2>{shelf.title}</h2></div>
-      {shelf.anime && <button onClick={onAnime}>Explore anime <ChevronRight size={15}/></button>}
+    <div className="discover-shelf-heading">
+      <div><small>{shelf.eyebrow}</small><h2>{shelf.title}</h2></div>
+      {shelf.anime && <button onClick={onAnime}>Explore anime</button>}
     </div>
-    {shelf.items.length ? <div className="discover-row">{shelf.items.map(item => <button className="discover-card" key={item.id} onClick={() => shelf.anime ? onAnime() : onOpen(item)}>
-      <span className="discover-poster">{item.poster_url ? <img src={`${API_BASE}/api/v1/artwork?url=${encodeURIComponent(item.poster_url)}`} alt="" loading="lazy" decoding="async"/> : <span className="discover-poster-fallback"><Film/></span>}</span>
-      <span className="discover-card-title">{item.title}</span><span className="discover-card-meta">{item.release_date?.slice(0,4) || 'Year unavailable'} · {item.genre || 'Movie'}</span>
-    </button>)}</div> : <p className="discover-empty">{shelf.emptyMessage || 'This shelf is not available right now.'}</p>}
+    {shelf.items.length ? <div className="grid discover-grid">{shelf.items.map((item, index) =>
+      <article className="movie discover-movie" key={item.id} role="button" tabIndex={0}
+        onClick={() => shelf.anime ? onAnime() : onOpen(item)}
+        onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); shelf.anime ? onAnime() : onOpen(item); } }}>
+        <div className="poster">
+          {item.poster_url
+            ? <img src={`${API_BASE}/api/v1/artwork?url=${encodeURIComponent(item.poster_url)}`} alt={`${item.title} poster`} loading={index < 4 ? 'eager' : 'lazy'} decoding="async"/>
+            : <div className="artwork-fallback"><Film size={26}/><span>{item.title}</span></div>}
+        </div>
+        <h3>{item.title}</h3>
+        <p>{item.release_date?.slice(0,4) || 'Year unavailable'} · {item.genre || (item.media_type === 'tv' ? 'TV show' : shelf.anime ? 'Anime' : 'Movie')}</p>
+        <div className="meta"><span><Languages size={13}/> Details</span><b>{item.imdb_rating ? `IMDb ${item.imdb_rating}` : shelf.anime ? 'Anime' : 'Explore'}</b></div>
+      </article>
+    )}</div> : <p className="discover-empty">{shelf.emptyMessage || 'This shelf is not available right now.'}</p>}
   </section>;
 }
 
@@ -41,21 +52,21 @@ export default function DiscoveryHome({onOpen,onAnime}:Props) {
     observer.observe(node); return ()=>observer.disconnect();
   },[loading]);
   const upper:Shelf[]=[
-    {key:'trending_movies',title:'Trending Movies',eyebrow:'WHAT EVERYONE IS WATCHING',items:shelves.trending_movies||[]},
-    {key:'popular_tv',title:'Popular TV Shows',eyebrow:'BINGE-WORTHY SERIES',items:shelves.popular_tv||[]},
-    {key:'trending_anime',title:'Trending Anime',eyebrow:'ANIME RIGHT NOW',items:shelves.trending_anime||[],anime:true},
+    {key:'trending_movies',title:'Movies',eyebrow:'TRENDING NOW',items:shelves.trending_movies||[]},
+    {key:'trending_anime',title:'Anime',eyebrow:'POPULAR ANIME',items:shelves.trending_anime||[],anime:true},
+    {key:'popular_tv',title:'TV Shows',eyebrow:'POPULAR SERIES',items:shelves.popular_tv||[]},
   ];
   const lower:Shelf[]=[
     {key:'recently_released',title:'Recently Released',eyebrow:'NEW RELEASES',items:shelves.recently_released||[]},
-    {key:'free_to_watch',title:'Free to Watch',eyebrow:'RIGHTS VERIFIED IN OUR CATALOG',items:shelves.free_to_watch||[],emptyMessage:'Verified free-to-use titles appear here after review.'},
+    {key:'free_to_watch',title:'Free to Watch',eyebrow:'RIGHTS VERIFIED IN OUR CATALOG',items:shelves.free_to_watch||[],emptyMessage:'Verified free-to-use titles will appear here after review.'},
     {key:'recently_added',title:'Recently Added',eyebrow:'NEWLY APPROVED BY MOVIEFINDER',items:shelves.recently_added||[],emptyMessage:'Newly approved titles from the last 30 days will appear here.'},
     {key:'popular',title:'Popular Picks',eyebrow:'MORE TO EXPLORE',items:shelves.popular||[]},
   ];
   return <div className="discover-home">
-    {loading&&<div className="discover-loading"><span className="loader"/> Loading your shelves…</div>}
+    {loading&&<div className="discover-loading"><span className="loader"/> Loading your picks…</div>}
     {error&&<div className="search-message error">{error}</div>}
-    {!loading&&upper.map(shelf=><ShelfRow key={shelf.key} shelf={shelf} onOpen={onOpen} onAnime={onAnime}/>)}
+    {!loading&&upper.map(shelf=><ShelfGrid key={shelf.key} shelf={shelf} onOpen={onOpen} onAnime={onAnime}/>)}
     <div id="discover-lower-sentinel" aria-hidden="true"/>
-    {!loading&&showLower&&lower.map(shelf=><ShelfRow key={shelf.key} shelf={shelf} onOpen={onOpen} onAnime={onAnime}/>)}
+    {!loading&&showLower&&lower.map(shelf=><ShelfGrid key={shelf.key} shelf={shelf} onOpen={onOpen} onAnime={onAnime}/>)}
   </div>;
 }
