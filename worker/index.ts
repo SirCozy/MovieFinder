@@ -197,7 +197,8 @@ export function isExactTitleMatch(query: unknown, candidate: unknown, queryYear?
   const requestedYear = String(queryYear || "").match(/(?:18|19|20|21)\d{2}/)?.[0];
   const foundYear = String(candidateYear || candidateYearMatch?.[1] || "").match(/(?:18|19|20|21)\d{2}/)?.[0];
   if (found === wanted) return !requestedYear || !foundYear || foundYear === requestedYear;
-  const withoutYear = normalizeTitle(String(candidate || "").replace(/\b(?:18|19|20|21)\d{2}\b/g, " "));  return Boolean(requestedYear && foundYear === requestedYear && withoutYear === wanted);
+  const withoutYear = normalizeTitle(String(candidate || "").replace(/\b(?:18|19|20|21)\d{2}\b/g, " "));
+  return Boolean(requestedYear && foundYear === requestedYear && withoutYear === wanted);
 }
 export function safeVideoFiles(files: unknown[]): Array<{name:string;format:string;size_bytes:number|null}> {
   const found: Array<{name:string;format:string;size_bytes:number|null}> = [];
@@ -219,7 +220,8 @@ export function archiveDownloadUrl(identifier: string, filename: string): string
   const segments = filename.split("/");
   if (segments.some(segment => !segment || segment === "." || segment === ".." || segment.length > 180)) return null;
   return "https://archive.org/download/" + encodeURIComponent(identifier) + "/" + segments.map(encodeURIComponent).join("/");
-}export function evaluateRights(evidence: Record<string, unknown>): {
+}
+export function evaluateRights(evidence: Record<string, unknown>): {
   availability_status: string;
   license_review_status: string;
   missing_evidence: string[];
@@ -396,7 +398,8 @@ async function adminAuthStatus(request: Request, env: Env): Promise<Response> {
   if (!oauthEnabled(env)) return json({ mode: "unconfigured", authenticated: false });
   const username = await currentAdmin(request, env);
   return json({ mode: "github", authenticated: Boolean(username), username: username || null });
-}async function startGitHubLogin(request: Request, env: Env): Promise<Response> {
+}
+async function startGitHubLogin(request: Request, env: Env): Promise<Response> {
   if (!oauthEnabled(env)) return error("GitHub administrator login is not configured yet.", 503);
   const state = randomToken();
   await env.DB.prepare("DELETE FROM admin_oauth_states WHERE expires_at <= unixepoch()").run();
@@ -417,7 +420,8 @@ async function adminAuthStatus(request: Request, env: Env): Promise<Response> {
 }
 async function finishGitHubLogin(request: Request, env: Env): Promise<Response> {
   if (!oauthEnabled(env)) return error("GitHub administrator login is not configured.", 503);
-  const url = new URL(request.url);  const code = url.searchParams.get("code") || "";
+  const url = new URL(request.url);
+  const code = url.searchParams.get("code") || "";
   const state = url.searchParams.get("state") || "";
   const stateCookie = cookieValue(request, "mf_oauth_state");
   const clearState = "mf_oauth_state=; HttpOnly; Secure; SameSite=Lax; Path=/api/v1/admin/auth; Max-Age=0";
@@ -595,7 +599,8 @@ async function searchTMDBCatalog(query: string, type: "movie" | "tv", env: Env, 
       artwork_source: null,
       imdb_rating: Number.isFinite(rating) && rating > 0 ? rating.toFixed(1) : null,
       runtime: null,
-      director: null,      cast: [],
+      director: null,
+      cast: [],
       media_type: type,
     };
   }).filter((item: any) => item.title !== "Untitled");
@@ -615,7 +620,8 @@ async function getCatalogTitle(url: URL, env: Env): Promise<Response> {
   const response = await fetch(endpoint, { headers: { Accept: "application/json", Authorization: `Bearer ${env.TMDB_API_KEY}` }, signal: AbortSignal.timeout(5000) });
   if (response.status === 404) return error("This title could not be found.", 404);
   if (!response.ok) return error("Movie metadata provider returned an error.", 502);
-  const item = await response.json() as Record<string, any>;  const title = String(type === "tv" ? item.name || item.original_name || "" : item.title || item.original_title || "").trim();
+  const item = await response.json() as Record<string, any>;
+  const title = String(type === "tv" ? item.name || item.original_name || "" : item.title || item.original_title || "").trim();
   if (!title) return error("This title could not be found.", 404);
   const date = type === "tv" ? item.first_air_date : item.release_date;
   const poster = typeof item.poster_path === "string" && item.poster_path.startsWith("/") ? `https://image.tmdb.org/t/p/w500${item.poster_path}` : null;
@@ -794,6 +800,7 @@ async function searchOpenCatalog(url: URL, env: Env) {
       .map((claim: any) => claim?.mainsnak?.datavalue?.value?.id)
       .filter((value: unknown): value is string => typeof value === "string");
     if (!instanceTypes.some((value: string) => acceptedTypes.has(value))) return [];
+
     const releaseClaim = Array.isArray(claims.P577) ? claims.P577[0] : null;
     const releaseValue = releaseClaim?.mainsnak?.datavalue?.value?.time;
     const imdbClaim = Array.isArray(claims.P345) ? claims.P345[0] : null;
@@ -813,7 +820,8 @@ async function searchOpenCatalog(url: URL, env: Env) {
       poster_url: (() => {
         const imageClaim = Array.isArray(claims.P18) ? claims.P18[0] : null;
         const filename = imageClaim?.mainsnak?.datavalue?.value;
-        if (typeof filename !== "string" || !filename.trim()) return null;        const imageUrl = new URL(`https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(filename)}`);
+        if (typeof filename !== "string" || !filename.trim()) return null;
+        const imageUrl = new URL(`https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(filename)}`);
         imageUrl.searchParams.set("width", "500");
         return imageUrl.toString();
       })(),
@@ -993,7 +1001,8 @@ async function verifyArchiveFileReachability(identifier: string, filename: strin
     return response.status === 200 || response.status === 206
       ? { ok: true, reason_code: null } : { ok: false, reason_code: "source_unavailable" };
   } catch { return { ok: false, reason_code: "head_check_timeout" }; }
-}async function searchInternetArchiveCandidates(query: string, year: string, env: Env, mediaType: string | null = null, externalId: string | null = null, territory: string | null = null) {
+}
+async function searchInternetArchiveCandidates(query: string, year: string, env: Env, mediaType: string | null = null, externalId: string | null = null, territory: string | null = null) {
   const search = new URL("https://archive.org/advancedsearch.php");
   const safeQuery = query.replace(/["\\\\]/g, " ").replace(/[():]/g, " ").trim();
   const titleTerms = safeQuery.split(/\s+/).filter(Boolean).slice(0, 8).join(" AND ");
@@ -1011,7 +1020,8 @@ async function verifyArchiveFileReachability(identifier: string, filename: strin
   const wantedTitle = normalizeTitle(query);
   const titleWords = wantedTitle.split(" ").filter(Boolean);
   const seen = new Set<string>();
-  const ranked = docs.flatMap((doc: any) => {    const identifier = String(doc.identifier || "").trim();
+  const ranked = docs.flatMap((doc: any) => {
+    const identifier = String(doc.identifier || "").trim();
     if (!identifier || seen.has(identifier.toLowerCase())) return [];
     seen.add(identifier.toLowerCase());
     const title = String(doc.title || identifier);
@@ -1192,7 +1202,8 @@ async function verifyArchiveFileReachability(identifier: string, filename: strin
       score: candidate.score,
       rejection_reason: verified ? null : approvalLookupError || (item as any).verification_result?.reason_code || reason || (fileIds.size ? "approved_file_not_in_current_archive_listing" : "rights_review_required"),
       territory_eligibility: territoryRule ? evaluateTerritoryEligibility({
-        territory: territoryRule.territory,        workCategory: territoryRule.work_category,
+        territory: territoryRule.territory,
+        workCategory: territoryRule.work_category,
         currentYear: new Date().getUTCFullYear(),
         rule: territoryRule,
         originalWorkVerified: false,
@@ -1215,7 +1226,8 @@ async function verifyArchiveFileReachability(identifier: string, filename: strin
     };
   });
   return {
-    results,    metadata_failures: withFiles.filter(item => Boolean(item.metadata_error)).length,
+    results,
+    metadata_failures: withFiles.filter(item => Boolean(item.metadata_error)).length,
     approval_lookup_error: approvalLookupError,
     rights_registry_error: registryLookupError,
   };
@@ -1391,7 +1403,8 @@ async function createSubtitleDownload(request: Request, env: Env): Promise<Respo
 }
 
 async function searchDownloadCandidates(url: URL, env: Env, requesterTerritory: string | null = null) {
-  const query = (url.searchParams.get("query") || "").trim();  const year = (url.searchParams.get("year") || "").trim();
+  const query = (url.searchParams.get("query") || "").trim();
+  const year = (url.searchParams.get("year") || "").trim();
   const requestedType = (url.searchParams.get("type") || "").trim();
   const mediaType = ["movie", "tv", "anime"].includes(requestedType) ? requestedType : null;
   const externalId = (url.searchParams.get("external_id") || "").trim() || null;
@@ -1414,7 +1427,8 @@ async function searchDownloadCandidates(url: URL, env: Env, requesterTerritory: 
     catch{for(const item of results){if(item.source==='library_of_congress'){item.source_page=null;item.source_blocked=true;}}}
   }
   const metadataFailures = archive.status === "fulfilled" ? archive.value.metadata_failures : 0;
-  const approvalLookupError = archive.status === "fulfilled" ? archive.value.approval_lookup_error : null;  const archivePartial = metadataFailures > 0 || Boolean(approvalLookupError);
+  const approvalLookupError = archive.status === "fulfilled" ? archive.value.approval_lookup_error : null;
+  const archivePartial = metadataFailures > 0 || Boolean(approvalLookupError);
   const providers = [
     ...(archive.status === "fulfilled" ? ["internet_archive"] : []),
     ...(loc.status === "fulfilled" ? ["library_of_congress"] : []),
@@ -1590,7 +1604,8 @@ async function adminReports(env: Env): Promise<Response> {
 async function adminAnalytics(env: Env) {
   const [total, sessions, events, days, donations] = await Promise.all([
     env.DB.prepare("SELECT COUNT(*) AS count FROM usage_events").first<{count:number}>(),
-    env.DB.prepare("SELECT COUNT(DISTINCT anonymous_session_id) AS count FROM usage_events WHERE anonymous_session_id IS NOT NULL").first<{count:number}>(),    env.DB.prepare("SELECT event_name, COUNT(*) AS count FROM usage_events GROUP BY event_name ORDER BY count DESC").all<{event_name:string;count:number}>(),
+    env.DB.prepare("SELECT COUNT(DISTINCT anonymous_session_id) AS count FROM usage_events WHERE anonymous_session_id IS NOT NULL").first<{count:number}>(),
+    env.DB.prepare("SELECT event_name, COUNT(*) AS count FROM usage_events GROUP BY event_name ORDER BY count DESC").all<{event_name:string;count:number}>(),
     env.DB.prepare("SELECT date(created_at) AS day, COUNT(*) AS events FROM usage_events WHERE created_at >= datetime('now', '-30 days') GROUP BY date(created_at) ORDER BY day ASC").all<{day:string;events:number}>(),
     env.DB.prepare("SELECT COUNT(*) AS successful_count, COALESCE(SUM(amount_minor), 0) AS total_minor, (SELECT COUNT(*) FROM donations WHERE payment_status='pending') AS pending_count FROM donations WHERE payment_status='success'").first<{successful_count:number;total_minor:number;pending_count:number}>(),
   ]);
@@ -1612,7 +1627,8 @@ async function rightsReviews(request: Request, env: Env) {
   const source = String(payload?.source || "").trim();
   const identifier = String(payload?.identifier || "").trim();
   const mediaType = ["movie", "tv", "anime"].includes(payload?.media_type) ? payload.media_type : "movie";
-  const provider = payload?.provider == null || payload.provider === "" ? null : String(payload.provider).trim().toLowerCase();  const externalId = payload?.external_id == null || payload.external_id === "" ? null : String(payload.external_id).trim();
+  const provider = payload?.provider == null || payload.provider === "" ? null : String(payload.provider).trim().toLowerCase();
+  const externalId = payload?.external_id == null || payload.external_id === "" ? null : String(payload.external_id).trim();
   const episodeLabel = payload?.episode_label == null || payload.episode_label === "" ? null : String(payload.episode_label).trim().slice(0, 80);
   const evidence = payload?.evidence;
   if (source !== "internet_archive" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(identifier) ||
@@ -1789,7 +1805,8 @@ async function fetchDiscoverPopular(env:Env):Promise<DiscoverTitle[]> {
   if(!response.ok)throw new Error('TMDB popular feed unavailable');
   const payload=await response.json() as any;
   return (Array.isArray(payload.results)?payload.results:[]).map((item:any)=>{
-    const type=item.media_type==='tv'?'tv':'movie'; const date=type==='tv'?item.first_air_date:item.release_date;    const poster=typeof item.poster_path==='string'&&item.poster_path.startsWith('/')?'https://image.tmdb.org/t/p/w500'+item.poster_path:null;
+    const type=item.media_type==='tv'?'tv':'movie'; const date=type==='tv'?item.first_air_date:item.release_date;
+    const poster=typeof item.poster_path==='string'&&item.poster_path.startsWith('/')?'https://image.tmdb.org/t/p/w500'+item.poster_path:null;
     const rating=Number(item.vote_average);
     return {id:'tmdb-'+type+'-'+item.id,title:String(type==='tv'?item.name||item.original_name||'':item.title||item.original_title||'').trim(),overview:String(item.overview||''),release_date:typeof date==='string'?date:null,genre:type==='tv'?'TV show':'Movie',poster_url:poster,source_url:'https://www.themoviedb.org/'+type+'/'+item.id,imdb_rating:Number.isFinite(rating)&&rating>0?rating.toFixed(1):null,media_type:type};
   }).filter((item:DiscoverTitle)=>item.title&&item.poster_url);
@@ -1810,7 +1827,8 @@ async function discoverHome(env:Env):Promise<Response> {
   const verifiedAnime: Array<DiscoverTitle & {added_at:string;files:any[];anilist_id:number}> = [];
   const grouped = new Map<number, any>();
   if(approved.status==='fulfilled') for(const row of approved.value.results||[]){
-    try {      const evidence=JSON.parse(row.evidence_json);
+    try {
+      const evidence=JSON.parse(row.evidence_json);
       if(evaluateRights(evidence).availability_status!=='free_verified')continue;
       if(!archiveDownloadUrl(row.identifier,row.filename))continue;
       const title=String(evidence.title||evidence.work_title||'').trim();
@@ -1953,3 +1971,4 @@ export default {
     return response;
   },
 };
+
