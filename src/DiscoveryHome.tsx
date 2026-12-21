@@ -8,7 +8,7 @@ export type DiscoveryItem = {
 };
 type Props = { onOpen: (item: DiscoveryItem) => void; onAnime: () => void };
 type Shelf = { key: string; title: string; eyebrow: string; items: DiscoveryItem[]; anime?: boolean; emptyMessage?: string };
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\\/$/, '');
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
 function ShelfGrid({ shelf, onOpen, onAnime }: { shelf: Shelf; onOpen: Props['onOpen']; onAnime: Props['onAnime'] }) {
   return <section className="discover-shelf">
