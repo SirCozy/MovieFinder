@@ -125,7 +125,7 @@ export function rankCatalogResults(results: any[], query: string, requestedYear 
     if (!title) return [];
     const normalized = normalizeTitle(title);
     const date = String(item?.release_date || item?.first_air_date || "");
-    const year = date.match(/(?:18|19|20|21)\\d{2}/)?.[0] || "unknown";
+    const year = date.match(/(?:18|19|20|21)\d{2}/)?.[0] || "unknown";
     const key = `${normalized}|${year}`;
     if (seen.has(key)) return [];
     seen.add(key);
@@ -197,8 +197,7 @@ export function isExactTitleMatch(query: unknown, candidate: unknown, queryYear?
   const requestedYear = String(queryYear || "").match(/(?:18|19|20|21)\d{2}/)?.[0];
   const foundYear = String(candidateYear || candidateYearMatch?.[1] || "").match(/(?:18|19|20|21)\d{2}/)?.[0];
   if (found === wanted) return !requestedYear || !foundYear || foundYear === requestedYear;
-  const withoutYear = normalizeTitle(String(candidate || "").replace(/\b(?:18|19|20|21)\d{2}\b/g, " "));
-  return Boolean(requestedYear && foundYear === requestedYear && withoutYear === wanted);
+  const withoutYear = normalizeTitle(String(candidate || "").replace(/\b(?:18|19|20|21)\d{2}\b/g, " "));  return Boolean(requestedYear && foundYear === requestedYear && withoutYear === wanted);
 }
 export function safeVideoFiles(files: unknown[]): Array<{name:string;format:string;size_bytes:number|null}> {
   const found: Array<{name:string;format:string;size_bytes:number|null}> = [];
@@ -397,8 +396,7 @@ async function adminAuthStatus(request: Request, env: Env): Promise<Response> {
   if (!oauthEnabled(env)) return json({ mode: "unconfigured", authenticated: false });
   const username = await currentAdmin(request, env);
   return json({ mode: "github", authenticated: Boolean(username), username: username || null });
-}
-async function startGitHubLogin(request: Request, env: Env): Promise<Response> {
+}async function startGitHubLogin(request: Request, env: Env): Promise<Response> {
   if (!oauthEnabled(env)) return error("GitHub administrator login is not configured yet.", 503);
   const state = randomToken();
   await env.DB.prepare("DELETE FROM admin_oauth_states WHERE expires_at <= unixepoch()").run();
@@ -597,8 +595,7 @@ async function searchTMDBCatalog(query: string, type: "movie" | "tv", env: Env, 
       artwork_source: null,
       imdb_rating: Number.isFinite(rating) && rating > 0 ? rating.toFixed(1) : null,
       runtime: null,
-      director: null,
-      cast: [],
+      director: null,      cast: [],
       media_type: type,
     };
   }).filter((item: any) => item.title !== "Untitled");
@@ -797,7 +794,6 @@ async function searchOpenCatalog(url: URL, env: Env) {
       .map((claim: any) => claim?.mainsnak?.datavalue?.value?.id)
       .filter((value: unknown): value is string => typeof value === "string");
     if (!instanceTypes.some((value: string) => acceptedTypes.has(value))) return [];
-
     const releaseClaim = Array.isArray(claims.P577) ? claims.P577[0] : null;
     const releaseValue = releaseClaim?.mainsnak?.datavalue?.value?.time;
     const imdbClaim = Array.isArray(claims.P345) ? claims.P345[0] : null;
@@ -997,8 +993,7 @@ async function verifyArchiveFileReachability(identifier: string, filename: strin
     return response.status === 200 || response.status === 206
       ? { ok: true, reason_code: null } : { ok: false, reason_code: "source_unavailable" };
   } catch { return { ok: false, reason_code: "head_check_timeout" }; }
-}
-async function searchInternetArchiveCandidates(query: string, year: string, env: Env, mediaType: string | null = null, externalId: string | null = null, territory: string | null = null) {
+}async function searchInternetArchiveCandidates(query: string, year: string, env: Env, mediaType: string | null = null, externalId: string | null = null, territory: string | null = null) {
   const search = new URL("https://archive.org/advancedsearch.php");
   const safeQuery = query.replace(/["\\\\]/g, " ").replace(/[():]/g, " ").trim();
   const titleTerms = safeQuery.split(/\s+/).filter(Boolean).slice(0, 8).join(" AND ");
@@ -1197,8 +1192,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
       score: candidate.score,
       rejection_reason: verified ? null : approvalLookupError || (item as any).verification_result?.reason_code || reason || (fileIds.size ? "approved_file_not_in_current_archive_listing" : "rights_review_required"),
       territory_eligibility: territoryRule ? evaluateTerritoryEligibility({
-        territory: territoryRule.territory,
-        workCategory: territoryRule.work_category,
+        territory: territoryRule.territory,        workCategory: territoryRule.work_category,
         currentYear: new Date().getUTCFullYear(),
         rule: territoryRule,
         originalWorkVerified: false,
@@ -1397,8 +1391,7 @@ async function createSubtitleDownload(request: Request, env: Env): Promise<Respo
 }
 
 async function searchDownloadCandidates(url: URL, env: Env, requesterTerritory: string | null = null) {
-  const query = (url.searchParams.get("query") || "").trim();
-  const year = (url.searchParams.get("year") || "").trim();
+  const query = (url.searchParams.get("query") || "").trim();  const year = (url.searchParams.get("year") || "").trim();
   const requestedType = (url.searchParams.get("type") || "").trim();
   const mediaType = ["movie", "tv", "anime"].includes(requestedType) ? requestedType : null;
   const externalId = (url.searchParams.get("external_id") || "").trim() || null;
@@ -1597,8 +1590,7 @@ async function adminReports(env: Env): Promise<Response> {
 async function adminAnalytics(env: Env) {
   const [total, sessions, events, days, donations] = await Promise.all([
     env.DB.prepare("SELECT COUNT(*) AS count FROM usage_events").first<{count:number}>(),
-    env.DB.prepare("SELECT COUNT(DISTINCT anonymous_session_id) AS count FROM usage_events WHERE anonymous_session_id IS NOT NULL").first<{count:number}>(),
-    env.DB.prepare("SELECT event_name, COUNT(*) AS count FROM usage_events GROUP BY event_name ORDER BY count DESC").all<{event_name:string;count:number}>(),
+    env.DB.prepare("SELECT COUNT(DISTINCT anonymous_session_id) AS count FROM usage_events WHERE anonymous_session_id IS NOT NULL").first<{count:number}>(),    env.DB.prepare("SELECT event_name, COUNT(*) AS count FROM usage_events GROUP BY event_name ORDER BY count DESC").all<{event_name:string;count:number}>(),
     env.DB.prepare("SELECT date(created_at) AS day, COUNT(*) AS events FROM usage_events WHERE created_at >= datetime('now', '-30 days') GROUP BY date(created_at) ORDER BY day ASC").all<{day:string;events:number}>(),
     env.DB.prepare("SELECT COUNT(*) AS successful_count, COALESCE(SUM(amount_minor), 0) AS total_minor, (SELECT COUNT(*) FROM donations WHERE payment_status='pending') AS pending_count FROM donations WHERE payment_status='success'").first<{successful_count:number;total_minor:number;pending_count:number}>(),
   ]);
@@ -1797,8 +1789,7 @@ async function fetchDiscoverPopular(env:Env):Promise<DiscoverTitle[]> {
   if(!response.ok)throw new Error('TMDB popular feed unavailable');
   const payload=await response.json() as any;
   return (Array.isArray(payload.results)?payload.results:[]).map((item:any)=>{
-    const type=item.media_type==='tv'?'tv':'movie'; const date=type==='tv'?item.first_air_date:item.release_date;
-    const poster=typeof item.poster_path==='string'&&item.poster_path.startsWith('/')?'https://image.tmdb.org/t/p/w500'+item.poster_path:null;
+    const type=item.media_type==='tv'?'tv':'movie'; const date=type==='tv'?item.first_air_date:item.release_date;    const poster=typeof item.poster_path==='string'&&item.poster_path.startsWith('/')?'https://image.tmdb.org/t/p/w500'+item.poster_path:null;
     const rating=Number(item.vote_average);
     return {id:'tmdb-'+type+'-'+item.id,title:String(type==='tv'?item.name||item.original_name||'':item.title||item.original_title||'').trim(),overview:String(item.overview||''),release_date:typeof date==='string'?date:null,genre:type==='tv'?'TV show':'Movie',poster_url:poster,source_url:'https://www.themoviedb.org/'+type+'/'+item.id,imdb_rating:Number.isFinite(rating)&&rating>0?rating.toFixed(1):null,media_type:type};
   }).filter((item:DiscoverTitle)=>item.title&&item.poster_url);
