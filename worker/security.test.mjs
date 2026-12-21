@@ -1098,3 +1098,19 @@ test("rights-review endpoint refuses a derivative or remastered file even with v
     globalThis.fetch = originalFetch;
   }
 });
+
+test("rights-basis selection cannot mislabel a CC license as public domain", () => {
+  const evidence = {
+    title: "Example Film", rights_basis: "public_domain",
+    license_url: "https://creativecommons.org/licenses/by/4.0/",
+    licensor_name: "Example Rights Holder", licensor_authority_url: "https://studio.example/rights",
+    licensor_authority_verified: true, creator: "Jane Creator",
+    attribution_title: "Example Film", attribution_source_url: "https://archive.org/details/example-film",
+    attribution_changes: "No changes made", reviewer: "reviewer",
+    rights_authority_evidence: "Official rights-holder page.", file_inspection_note: "Inspected original file.",
+    identity_confirmed: true, identity_evidence_url: "https://catalog.example/works/example-film",
+    reviewed_at: "2026-12-21T12:00:00.000Z", rights_confirmed: true,
+    license_applies_to_file: true, attribution_reviewed: true,
+  };
+  assert.equal(evaluateRights(evidence).availability_status, "no_verified_free_source");
+});
