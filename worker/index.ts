@@ -1358,11 +1358,7 @@ async function rightsReviews(request: Request, env: Env) {
   if (mediaType === "anime" && (provider !== "anilist" || !externalId || !/^[1-9][0-9]{0,9}$/.test(externalId))) {
     return error("Anime approvals require an AniList provider and valid AniList ID.", 422);
   }
-  if ((mediaType === "movie" || mediaType === "tv") && provider && provider !== "tmdb") {
-    return error("Movie and TV approvals must use TMDB metadata IDs.", 422);
-  }
-  if (provider && (!externalId || externalId.length > 80)) return error("A valid external metadata ID is required for the selected provider.", 422);
-  const title = String(evidence.title || evidence.work_title || "").trim();
+  if ((mediaType === "movie" || mediaType === "tv") && (provider !== "tmdb" || !externalId || !/^[1-9][0-9]{0,11}$/.test(externalId))) {\n    return error("Movie and TV approvals require a valid TMDB provider and ID.", 422);\n  }\n  const title = String(evidence.title || evidence.work_title || "").trim();
   if (!title || title.length > 180) return error("A title is required for every rights review.", 422);
   const filenames = Array.isArray(evidence.approved_file_names)
     ? Array.from(new Set(evidence.approved_file_names.filter((name: unknown): name is string => typeof name === "string").map((name: string) => name.trim()).filter(Boolean)))
