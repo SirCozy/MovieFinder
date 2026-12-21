@@ -6,7 +6,8 @@ type Anime = {
   genre?: string; poster_url?: string | null; source_url?: string | null;
   imdb_rating?: string | null; runtime?: string | null; anime_status?: string;
 };
-type VerifiedFile = { id:number; filename:string; name:string; format?:string|null; size_bytes:number|null; episode_label?:string|null; download_url:string };\ntype WatchProvider = { id:number; name:string; url:string; type:'free'; region:string };
+type VerifiedFile = { id:number; filename:string; name:string; format?:string|null; size_bytes:number|null; episode_label?:string|null; download_url:string };
+type WatchProvider = { id:number; name:string; url:string; type:'free'; region:string };
 type Candidate = {
   title: string; availability_status: string; license_review_status: string;
   source_page: string; rights_note?: string;
