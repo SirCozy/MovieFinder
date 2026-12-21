@@ -1231,32 +1231,42 @@ async function searchDownloadCandidates(url: URL, env: Env) {
   const externalId = (url.searchParams.get("external_id") || "").trim() || null;
   if (requestedType && !mediaType) return error("Invalid media type.", 422);
   if (mediaType === "anime" && (!externalId || !/^[1-9][0-9]{0,9}$/.test(externalId))) return error("Anime source checks require the AniList ID.", 422);
-  if (query.length < 2 || query.length > 120 || (year && !/^(18|19|20|21)\d{2}$/.test(year))) return error("Enter a valid title and optional four-digit release year.", 422);
+  if (query.length < 2 || query.length > 120 || (year && !/^(18|19|20|21)\\d{2}$/.test(year))) return error("Enter a valid title and optional four-digit release year.", 422);
   const [archive, loc, commons] = await Promise.allSettled([
     searchInternetArchiveCandidates(query, year, env, mediaType, externalId),
     searchLibraryOfCongressCandidates(query, year),
     searchWikimediaCommonsCandidates(query, year, env),
   ]);
+  const archiveResults = archive.status === "fulfilled" ? archive.value.results : [];
   const results = [
-    ...(archive.status === "fulfilled" ? archive.value : []),
+    ...archiveResults,
     ...(loc.status === "fulfilled" ? loc.value : []),
     ...(commons.status === "fulfilled" ? commons.value : []),
   ];
+  const metadataFailures = archive.status === "fulfilled" ? archive.value.metadata_failures : 0;
+  const approvalLookupError = archive.status === "fulfilled" ? archive.value.approval_lookup_error : null;
+  const archivePartial = metadataFailures > 0 || Boolean(approvalLookupError);
   const providers = [
     ...(archive.status === "fulfilled" ? ["internet_archive"] : []),
     ...(loc.status === "fulfilled" ? ["library_of_congress"] : []),
     ...(commons.status === "fulfilled" ? ["wikimedia_commons"] : []),
   ];
-  if (!providers.length) return error("Download discovery providers are temporarily unavailable. Please try again.", 502);
+  if (!providers.length) return error("All free-source discovery providers are temporarily unavailable. Please try again.", 502);
   const providerError = (result: PromiseSettledResult<unknown>) => result.status === "rejected"
     ? String(result.reason instanceof Error ? result.reason.message : "Provider request failed.").slice(0, 160)
     : null;
+  const archiveError = archive.status === "rejected"
+    ? providerError(archive)
+    : [
+        metadataFailures ? `Archive metadata timed out or failed for ${metadataFailures} candidate(s).` : null,
+        approvalLookupError ? "The approved-file database could not be checked. Downloads remain disabled until it is available." : null,
+      ].filter(Boolean).join(" ") || null;
   return json({ providers, provider_status: {
-    internet_archive: archive.status === "fulfilled" ? "available" : "unavailable",
+    internet_archive: archive.status === "rejected" ? "unavailable" : archivePartial ? "partial" : "available",
     library_of_congress: loc.status === "fulfilled" ? "available" : "unavailable",
     wikimedia_commons: commons.status === "fulfilled" ? "available" : "unavailable",
   }, provider_errors: {
-    internet_archive: providerError(archive),
+    internet_archive: archiveError,
     library_of_congress: providerError(loc),
     wikimedia_commons: providerError(commons),
   }, results, note: "Search matches are candidates, not permission to download. Direct download links appear only after a rights review confirms the exact file and license." });
