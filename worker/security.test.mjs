@@ -843,3 +843,12 @@ test("Nigeria territory eligibility is surfaced as a screening hint and never ap
     globalThis.fetch = originalFetch;
   }
 });
+
+test("missing or invalid Archive years never produce a positive cutoff hint", () => {
+  const rule = { territory: "NG", work_category: "audiovisual", term_years: 50, counting_basis: "authorized_publication_or_creation_if_unpublished", legal_basis: "Copyright Act 2022 s19(1)(c)", source_url: "https://www.copyright.gov.ng/CopyrightAct/CopyrightAct2023FinalPublication1.pdf" };
+  const base = { territory: "NG", workCategory: "audiovisual", currentYear: 2026, rule, originalWorkVerified: false };
+  assert.equal(evaluateTerritoryEligibility({ ...base, candidateReleaseYear: null }).candidate_year_screen, "not_available");
+  assert.equal(evaluateTerritoryEligibility({ ...base, candidateReleaseYear: "" }).candidate_year_screen, "not_available");
+  assert.equal(evaluateTerritoryEligibility({ ...base, candidateReleaseYear: 0 }).candidate_year_screen, "not_available");
+  assert.equal(evaluateTerritoryEligibility({ ...base, candidateReleaseYear: 2030 }).candidate_year_screen, "not_available");
+});
