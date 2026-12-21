@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { filterFreeProviderRows, getProviderTerritory, handleProviderRequest, resolveExactAnimeTitle } from "./providers.ts";
 
 function fakeDb() {
-  const writes: string[] = [];
+  const writes = [];
   return {
     writes,
-    prepare(sql: string) {
+    prepare(sql) {
       return {
         bind() { return this; },
         async first() { return { request_count: 1 }; },
@@ -15,7 +15,7 @@ function fakeDb() {
     },
   };
 }
-function requestWithCountry(url: string, country: string, init?: RequestInit) {
+function requestWithCountry(url, country, init) {
   const request = new Request(url, init);
   Object.defineProperty(request, "cf", { value: { country } });
   return request;
@@ -49,7 +49,7 @@ test("only free providers for the requested territory and title-specific HTTPS l
 test("provider resolver uses Cloudflare territory, title-specific matches, and records click events separately", async () => {
   const originalFetch = globalThis.fetch;
   const db = fakeDb();
-  const requests: string[] = [];
+  const requests = [];
   globalThis.fetch = async input => {
     const url = new URL(String(input));
     requests.push(url.href);
@@ -68,9 +68,9 @@ test("provider resolver uses Cloudflare territory, title-specific matches, and r
     ), { DB: db, WATCHMODE_API_KEY: "test-key", WATCHMODE_REGIONS: "US,NG" });
     assert.ok(response);
     assert.equal(response.status, 200);
-    const payload = await response.json() as any;
+    const payload = await response.json();
     assert.equal(payload.territory, "NG");
-    assert.deepEqual(payload.providers.map((provider: any) => provider.name), ["Plex"]);
+    assert.deepEqual(payload.providers.map(provider => provider.name), ["Plex"]);
     assert.ok(requests.some(value => value.includes("regions=NG")));
     const click = await handleProviderRequest(new Request("https://moviefinder.test/api/v1/providers/click", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -93,7 +93,7 @@ test("provider resolver does not call Watchmode outside configured territories",
     ), { DB: fakeDb(), WATCHMODE_API_KEY: "test-key", WATCHMODE_REGIONS: "US,CA,GB" });
     assert.ok(response);
     assert.equal(response.status, 200);
-    const payload = await response.json() as any;
+    const payload = await response.json();
     assert.equal(payload.status, "territory_not_enabled");
     assert.deepEqual(payload.providers, []);
   } finally { globalThis.fetch = originalFetch; }
