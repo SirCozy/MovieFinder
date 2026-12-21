@@ -1433,10 +1433,10 @@ async function fetchDiscoverTMDB(path:string, env:Env, type:'movie'|'tv'):Promis
   if (!env.TMDB_API_KEY) return [];
   const endpoint = new URL('https://api.themoviedb.org/3/' + path);
   endpoint.searchParams.set('language','en-US');
-  if (path === 'discover/movie') {
+  if (path === 'discover/movie' || path === 'discover/tv') {
     const today = new Date().toISOString().slice(0,10);
     const past = new Date(Date.now()-120*86400000).toISOString().slice(0,10);
-    endpoint.searchParams.set('primary_release_date.gte',past); endpoint.searchParams.set('primary_release_date.lte',today);
+    endpoint.searchParams.set(type==='movie'?'primary_release_date.gte':'first_air_date.gte',past); endpoint.searchParams.set(type==='movie'?'primary_release_date.lte':'first_air_date.lte',today);
     endpoint.searchParams.set('sort_by','popularity.desc'); endpoint.searchParams.set('include_adult','false');
   }
   const response = await fetch(endpoint,{headers:{Accept:'application/json',Authorization:'Bearer '+env.TMDB_API_KEY}});
@@ -1451,10 +1451,12 @@ async function fetchDiscoverTMDB(path:string, env:Env, type:'movie'|'tv'):Promis
 }
 async function discoverHome(env:Env):Promise<Response> {
   const animeUrl = new URL('https://example.invalid/api/v1/anime/featured');
-  const [movies,tv,releases,anime,approved] = await Promise.allSettled([
+  const [movies,tv,releases,tvReleases,popular,anime,approved] = await Promise.allSettled([
     fetchDiscoverTMDB('trending/movie/week',env,'movie'),
     fetchDiscoverTMDB('tv/popular',env,'tv'),
     fetchDiscoverTMDB('discover/movie',env,'movie'),
+    fetchDiscoverTMDB('discover/tv',env,'tv'),
+    fetchDiscoverTMDB('trending/all/week',env,'movie'),
     searchAniListAnime(animeUrl).then(async response=>{if(!response.ok)throw new Error('AniList unavailable');const data=await response.json() as any;return Array.isArray(data.results)?data.results:[];}),
     env.DB.prepare("SELECT source, identifier, evidence_json, created_at FROM rights_reviews WHERE review_status='approved' AND availability_status='free_verified' ORDER BY created_at DESC LIMIT 40").all<{source:string;identifier:string;evidence_json:string;created_at:string}>(),
   ]);
@@ -1471,8 +1473,8 @@ async function discoverHome(env:Env):Promise<Response> {
   }
   const items=(result:PromiseSettledResult<any>):any[]=>result.status==='fulfilled'?(Array.isArray(result.value)?result.value:result.value.results||[]):[];
   const trending=items(movies);
-  const recent=items(releases).sort((a,b)=>String(b.release_date||'').localeCompare(String(a.release_date||''))).slice(0,12);
-  return json({shelves:{trending_movies:trending.slice(0,16),popular_tv:items(tv).slice(0,16),trending_anime:items(anime).slice(0,16),recently_released:recent,free_to_watch:verified.slice(0,12),recently_added:verified.slice(0,12),popular:trending.slice(0,12)},availability:{movies:movies.status==='fulfilled',tv:tv.status==='fulfilled',anime:anime.status==='fulfilled',recent:releases.status==='fulfilled',verified_free:approved.status==='fulfilled'&&verified.length>0}},200,{'Cache-Control':'public, max-age=900, s-maxage=1800'});
+  const recent=[...items(releases),...items(tvReleases)].sort((a,b)=>String(b.release_date||'').localeCompare(String(a.release_date||''))).slice(0,12);
+  return json({shelves:{trending_movies:trending.slice(0,16),popular_tv:items(tv).slice(0,16),trending_anime:items(anime).slice(0,16),recently_released:recent,free_to_watch:verified.slice(0,12),recently_added:verified.slice(0,12),popular:items(popular).slice(0,12)},availability:{movies:movies.status==='fulfilled',tv:tv.status==='fulfilled',anime:anime.status==='fulfilled',recent:releases.status==='fulfilled'&&tvReleases.status==='fulfilled',verified_free:approved.status==='fulfilled'&&verified.length>0}},200,{'Cache-Control':'public, max-age=900, s-maxage=1800'});
 }
 
 async function handleWorkerRequest(request: Request, env: Env): Promise<Response> {
