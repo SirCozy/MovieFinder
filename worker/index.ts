@@ -1034,7 +1034,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
       runtime_seconds: runtimeSeconds,
       file_count: reviewedFiles.length,
       score: candidate.score,
-      rejection_reason: verified ? null : reason || (evidenceJson ? "rights_evidence_did_not_approve_exact_file" : "rights_review_required"),
+      rejection_reason: verified ? null : reason || (fileIds.size ? "approved_file_not_in_current_archive_listing" : "rights_review_required"),
       approved: verified,
       license_metadata: license,
       license_review_status: verified ? "approved" : "candidate_requires_human_review",
