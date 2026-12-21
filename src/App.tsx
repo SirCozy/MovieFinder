@@ -206,7 +206,7 @@ export default function App() {
     setSourceLoading(true);
     setSourceError('');
     try {
-      const params = new URLSearchParams({ query: movie.title, ...(movie.year ? { year: String(movie.year) } : {}) });
+      const params = new URLSearchParams({ query: movie.title, type: movie.mediaType || "movie", ...(movie.year ? { year: String(movie.year) } : {}) });
       const response = await fetch(`${API_BASE}/api/v1/download-candidates?${params.toString()}`);
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.detail || 'Source checking is temporarily unavailable. Please try again.');
