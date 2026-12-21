@@ -6,7 +6,7 @@ export type DiscoveryItem = {
   genre?: string; poster_url?: string | null; source_url?: string | null;
   imdb_rating?: string | null; media_type?: 'movie' | 'tv' | 'anime';
 };
-type Props = { onOpen: (item: DiscoveryItem) => void; onAnime: () => void };
+type Props = { category: 'movie' | 'tv'; onOpen: (item: DiscoveryItem) => void; onAnime: () => void };
 type Shelf = { key: string; title: string; eyebrow: string; items: DiscoveryItem[]; anime?: boolean; emptyMessage?: string };
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
@@ -43,7 +43,7 @@ function ShelfGrid({ shelf, onOpen, onAnime, onViewAll, expanded = false }: {
   </section>;
 }
 
-export default function DiscoveryHome({onOpen,onAnime}:Props) {
+export default function DiscoveryHome({category,onOpen,onAnime}:Props) {
   const [shelves,setShelves]=useState<Record<string,DiscoveryItem[]>>({});
   const [loading,setLoading]=useState(true); const [error,setError]=useState(''); const [showLower,setShowLower]=useState(false);
   const [activeShelf,setActiveShelf]=useState<string | null>(null);
@@ -62,16 +62,15 @@ export default function DiscoveryHome({onOpen,onAnime}:Props) {
     const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting)){setShowLower(true);observer.disconnect();}},{rootMargin:'320px'});
     observer.observe(node); return ()=>observer.disconnect();
   },[loading,activeShelf]);
-  const upper:Shelf[]=[
-    {key:'trending_movies',title:'Trending Movies',eyebrow:'TRENDING NOW',items:shelves.trending_movies||[]},
-    {key:'trending_anime',title:'Anime',eyebrow:'POPULAR ANIME',items:shelves.trending_anime||[],anime:true},
-    {key:'popular_tv',title:'TV Shows',eyebrow:'POPULAR SERIES',items:shelves.popular_tv||[]},
-  ];
+  const upper:Shelf[]=category === 'tv'
+    ? [{key:'popular_tv',title:'Popular TV Shows',eyebrow:'POPULAR SERIES',items:shelves.popular_tv||[]}]
+    : [{key:'trending_movies',title:'Trending Movies',eyebrow:'TRENDING NOW',items:shelves.trending_movies||[]}];
+  const filterType = (items: DiscoveryItem[]) => items.filter(item => item.media_type === category);
   const lower:Shelf[]=[
-    {key:'recently_released',title:'New Releases',eyebrow:'RECENTLY RELEASED',items:shelves.recently_released||[]},
-    {key:'free_to_watch',title:'Free to Watch',eyebrow:'RIGHTS VERIFIED IN OUR CATALOG',items:shelves.free_to_watch||[],emptyMessage:'Verified free-to-use titles will appear here after review.'},
-    {key:'recently_added',title:'Recently Added',eyebrow:'NEWLY APPROVED BY MOVIEFINDER',items:shelves.recently_added||[],emptyMessage:'Newly approved titles from the last 30 days will appear here.'},
-    {key:'popular',title:'Popular Picks',eyebrow:'MORE TO EXPLORE',items:shelves.popular||[]},
+    {key:'recently_released',title:'New Releases',eyebrow:'RECENTLY RELEASED',items:filterType(shelves.recently_released||[])},
+    {key:'free_to_watch',title:'Free to Watch',eyebrow:'RIGHTS VERIFIED IN OUR CATALOG',items:filterType(shelves.free_to_watch||[]),emptyMessage:'Verified free-to-use titles will appear here after review.'},
+    {key:'recently_added',title:'Recently Added',eyebrow:'NEWLY APPROVED BY MOVIEFINDER',items:filterType(shelves.recently_added||[]),emptyMessage:'Newly approved titles from the last 30 days will appear here.'},
+    {key:'popular',title:'Popular Picks',eyebrow:'MORE TO EXPLORE',items:filterType(shelves.popular||[])},
   ];
   const allShelves=[...upper,...lower];
   const selected=allShelves.find(shelf=>shelf.key===activeShelf);
