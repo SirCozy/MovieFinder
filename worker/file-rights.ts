@@ -19,7 +19,7 @@ export function classifyCreativeCommonsUrl(value: unknown) {
   return { kind: url ? "unsupported" as const : "missing" as const, canonical_url: url };
 }
 
-function isSafeEvidenceUrl(value: unknown): boolean {
+export function isSafeEvidenceUrl(value: unknown): boolean {
   try {
     const url = new URL(String(value || "").trim());
     return url.protocol === "https:" && !url.username && !url.password && Boolean(url.hostname) && (!url.port || url.port === "443");
