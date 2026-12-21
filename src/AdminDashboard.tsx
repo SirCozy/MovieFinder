@@ -30,6 +30,7 @@ export default function AdminDashboard() {
   const [sponsors, setSponsors] = useState<Sponsor[]>([]);
   const [feedback, setFeedback] = useState<Feedback[]>([]);
   const [rightsReports, setRightsReports] = useState<RightsReport[]>([]);
+  const [adminTab, setAdminTab] = useState<"overview"|"rights">("overview");
   const [rightsActionBusy, setRightsActionBusy] = useState(false);
   const [rightsReviewer, setRightsReviewer] = useState('');
   const [rightsDecisionNotes, setRightsDecisionNotes] = useState('');
@@ -190,9 +191,10 @@ export default function AdminDashboard() {
     </header>
     <main className="admin-main">
       <div className="admin-title">
-        <div><small>CONTROL ROOM</small><h1>Usage overview</h1><p>Understand usage and voluntary support for MovieFinder.</p></div>
+        <div><small>CONTROL ROOM</small><h1>{adminTab === "rights" ? "Rights & Takedowns" : "Usage overview"}</h1><p>{adminTab === "rights" ? "Review copyright reports, counter-notices and link enforcement." : "Understand usage and voluntary support for MovieFinder."}</p></div>
         <button className="admin-refresh" onClick={() => loadAnalytics()} disabled={loading || authMode !== "github"}><RefreshCw size={16}/> Refresh</button>
       </div>
+      {data && <nav className="admin-tabs" aria-label="Control Room sections"><button className={adminTab === "overview" ? "active" : ""} aria-current={adminTab === "overview" ? "page" : undefined} onClick={() => {setAdminTab("overview");window.scrollTo({top:0,behavior:"smooth"});}}>Overview</button><button className={adminTab === "rights" ? "active" : ""} aria-current={adminTab === "rights" ? "page" : undefined} onClick={() => {setAdminTab("rights");document.getElementById("rights-reports")?.scrollIntoView({behavior:"smooth"});}}>Rights Reports{rightsReports.some(report=>report.status==="pending") ? <span className="admin-tab-count">{rightsReports.filter(report=>report.status==="pending").length}</span> : null}</button></nav>}
       {!data && <section className="admin-login">
         <KeyRound size={22}/>
         <h2>Admin access</h2>
@@ -249,7 +251,7 @@ export default function AdminDashboard() {
           <div className="sponsor-list">{reports?.daily_reports.length ? reports.daily_reports.map(item=><article key={item.report_date}><div><b>{item.report_date}</b><small>{item.total_events.toLocaleString()} events · {item.unique_sessions.toLocaleString()} sessions · {item.api_total.toLocaleString()} API requests</small><small>{item.rate_limit_blocks.toLocaleString()} rate-limit blocks · {item.filtered_automated_events.toLocaleString()} filtered automated events</small></div></article>) : <p className="admin-empty">No daily snapshots yet. The first report will be saved after the next UTC day closes.</p>}</div>
         </section>
 
-                <section className="admin-panel sponsor-admin rights-reports-panel">
+                <section id="rights-reports" className="admin-panel sponsor-admin rights-reports-panel">
 <div className="admin-panel-title"><div><ShieldAlert/><h2>Copyright &amp; Rights Reports</h2></div><small>PRIVATE REVIEW QUEUE · LATEST 100</small></div>
 <p className="admin-empty">Review complaints and counter-notices here. Disabling a MovieFinder link does not remove the original file from its third-party provider. Every decision and enforcement action is recorded.</p>
           <div className="rights-reviewer-fields"><label>Reviewer name<input value={rightsReviewer} onChange={e=>setRightsReviewer(e.target.value)} maxLength={120} placeholder="Your name"/></label><label>Decision notes<input value={rightsDecisionNotes} onChange={e=>setRightsDecisionNotes(e.target.value)} maxLength={2000} placeholder="Reason for the action"/></label></div>
