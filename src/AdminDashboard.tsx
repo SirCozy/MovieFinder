@@ -31,7 +31,7 @@ export default function AdminDashboard() {
   const [rightsReviews, setRightsReviews] = useState<RightsReview[]>([]);
   const [rightsBusy, setRightsBusy] = useState(false);
   const [rightsMessage, setRightsMessage] = useState("");
-  const [rightsDraft, setRightsDraft] = useState({source:"internet_archive",media_type:"movie",provider:"tmdb",external_id:"",title:"",episode_label:"",identifier:"",reviewer:"",rights_authority_evidence:"",license_text:"",file_inspection_note:"",approved_file_names:"",rights_confirmed:false,license_applies_to_file:false,attribution_reviewed:false,rights_basis:"public_domain",license_url:"",licensor_name:"",licensor_authority_url:"",licensor_authority_verified:false,creator:"",attribution_title:"",attribution_source_url:"",attribution_changes:"No changes made."});
+  const [rightsDraft, setRightsDraft] = useState({source:"internet_archive",media_type:"movie",provider:"tmdb",external_id:"",title:"",episode_label:"",identifier:"",reviewer:"",rights_authority_evidence:"",license_text:"",file_inspection_note:"",approved_file_names:"",rights_confirmed:false,license_applies_to_file:false,attribution_reviewed:false,rights_basis:"public_domain",license_url:"",licensor_name:"",licensor_authority_url:"",licensor_authority_verified:false,creator:"",attribution_title:"",attribution_source_url:"",attribution_changes:"No changes made.",identity_confirmed:false,identity_evidence_url:""});
   const [security, setSecurity] = useState<Security | null>(null);
   const [reports, setReports] = useState<ReportsData | null>(null);
   const [sponsorBusy, setSponsorBusy] = useState(false);
@@ -91,6 +91,8 @@ export default function AdminDashboard() {
     try {
       const evidence = {
         title: rightsDraft.title.trim(),
+        identity_confirmed: rightsDraft.identity_confirmed,
+        identity_evidence_url: rightsDraft.identity_evidence_url.trim(),
         rights_basis: rightsDraft.rights_basis,
         license_url: rightsDraft.license_url.trim(),
         licensor_name: rightsDraft.licensor_name.trim(),
@@ -240,6 +242,8 @@ export default function AdminDashboard() {
             <label>Episode label (optional)<input maxLength={80} value={rightsDraft.episode_label} onChange={e=>setRightsDraft({...rightsDraft,episode_label:e.target.value})} placeholder="EP 01 / Season 1 Episode 1"/></label>
             <label>Internet Archive identifier<input required value={rightsDraft.identifier} onChange={e=>setRightsDraft({...rightsDraft,identifier:e.target.value})} placeholder="Exact Archive identifier"/></label>
             <label>Reviewer<input required value={rightsDraft.reviewer} onChange={e=>setRightsDraft({...rightsDraft,reviewer:e.target.value})}/></label>
+            <label><input type="checkbox" checked={rightsDraft.identity_confirmed} onChange={e=>setRightsDraft({...rightsDraft,identity_confirmed:e.target.checked})}/> I confirmed this Archive record is the exact original work, not a remake or unrelated upload.</label>
+            <label>Original-work identity evidence URL<input required type="url" value={rightsDraft.identity_evidence_url} onChange={e=>setRightsDraft({...rightsDraft,identity_evidence_url:e.target.value})} placeholder="Authoritative catalogue, archive or rights-holder record"/></label>
             <label>Rights-holder / authoritative evidence<textarea required value={rightsDraft.rights_authority_evidence} onChange={e=>setRightsDraft({...rightsDraft,rights_authority_evidence:e.target.value})} placeholder="Link or explanation establishing who owns the rights and their authority"/></label>
             <label>Exact license text<textarea required value={rightsDraft.license_text} onChange={e=>setRightsDraft({...rightsDraft,license_text:e.target.value})}/></label>
             <label>Rights basis<select value={rightsDraft.rights_basis} onChange={e=>{const rights_basis=e.target.value;const license_url=rights_basis==="cc0"?"https://creativecommons.org/publicdomain/zero/1.0/":rights_basis==="cc_by_4_0"?"https://creativecommons.org/licenses/by/4.0/":rights_basis==="pdm_supporting"?"https://creativecommons.org/publicdomain/mark/1.0/":"";setRightsDraft({...rightsDraft,rights_basis,license_url});}}>
