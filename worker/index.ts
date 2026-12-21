@@ -1575,7 +1575,8 @@ async function downloadApprovedFile(fileId: number, env: Env): Promise<Response>
 async function handleWorkerRequest(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/health" && request.method === "GET") return json({ status: "ok", service: "moviefinder-api" });
-    const downloadMatch = url.pathname.match(/^\/api\/v1\/download\/([1-9][0-9]{0,14})$/);\n    const rateBucket = downloadMatch ? "downloads" : url.pathname === "/api/v1/discover" || url.pathname === "/api/v1/catalog/search" || url.pathname === "/api/v1/catalog/title" || url.pathname === "/api/v1/anime/search" || url.pathname === "/api/v1/anime/featured" || url.pathname === "/api/v1/anime/verified" || url.pathname === "/api/v1/movies/search" ? "catalog"
+    const downloadMatch = url.pathname.match(/^\/api\/v1\/download\/([1-9][0-9]{0,14})$/);
+    const rateBucket = downloadMatch ? "downloads" : url.pathname === "/api/v1/discover" || url.pathname === "/api/v1/catalog/search" || url.pathname === "/api/v1/catalog/title" || url.pathname === "/api/v1/anime/search" || url.pathname === "/api/v1/anime/featured" || url.pathname === "/api/v1/anime/verified" || url.pathname === "/api/v1/movies/search" ? "catalog"
       : url.pathname === "/api/v1/download-candidates" ? "downloads"
       : url.pathname === "/api/v1/subtitles/search" ? "downloads"
       : url.pathname === "/api/v1/subtitles/download" ? "downloads"
@@ -1589,10 +1590,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       const limited = await enforceApiLimit(request, env, rateBucket);
       if (limited) return limited;
     }
-    if (url.pathname === "/api/v1/artwork" && request.method === "GET") return proxyArtwork(request);\n    if (downloadMatch && request.method === "GET") return downloadApprovedFile(Number(downloadMatch[1]), env);
+    if (url.pathname === "/api/v1/artwork" && request.method === "GET") return proxyArtwork(request);
+    if (downloadMatch && request.method === "GET") return downloadApprovedFile(Number(downloadMatch[1]), env);
     if (url.pathname === "/api/v1/discover" && request.method === "GET") { const cacheRequest = new Request(`${url.origin}${url.pathname}`, { method: "GET" }); return cacheWorkerResponse(cacheRequest, 1800, () => discoverHome(env)).catch(() => error("Discovery shelves are temporarily unavailable. Please try again.", 502)); }
     if (url.pathname === "/api/v1/catalog/search" && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchOpenCatalog(url, env)).catch(() => error("Search provider is temporarily unavailable. Please try again.", 502));
-    if (url.pathname === "/api/v1/anime/verified" && request.method === "GET") return verifiedAnimeFiles(url, env);\n    if ((url.pathname === "/api/v1/anime/search" || url.pathname === "/api/v1/anime/featured") && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchAniListAnime(url)).catch(() => error("Anime search is temporarily unavailable. Please try again.", 502));
+    if (url.pathname === "/api/v1/anime/verified" && request.method === "GET") return verifiedAnimeFiles(url, env);
+    if ((url.pathname === "/api/v1/anime/search" || url.pathname === "/api/v1/anime/featured") && request.method === "GET") return cacheWorkerResponse(request, 300, () => searchAniListAnime(url)).catch(() => error("Anime search is temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/catalog/title" && request.method === "GET") return cacheWorkerResponse(request, 300, () => getCatalogTitle(url, env)).catch(() => error("Title details are temporarily unavailable. Please try again.", 502));
     if (url.pathname === "/api/v1/movies/search" && request.method === "GET") return searchMovies(url, env);
     if (url.pathname === "/api/v1/download-candidates" && request.method === "GET") return searchDownloadCandidates(url, env);
