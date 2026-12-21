@@ -86,13 +86,4 @@ export function inspectDerivativeOrRemaster(input: {
   if (DERIVATIVE_PATTERN.test(text)) return { flagged: true, reason_code: "derivative_or_remaster" as const };
   return { flagged: false, reason_code: null };
 }
-
-export function isPublicVideoFile(name: unknown, format: unknown): boolean {
-  const filename = String(name || "");
-  const normalizedFormat = String(format || "").toLowerCase();
-  return !filename.startsWith("__") &&
-    !/\.(mp4|m4v|ogv|ogg|webm|mkv|mov)$/i.test(filename) === false &&
-    ["mpeg4", "h.264", "h264", "ogg video", "matroska", "quicktime", "webm", "ogg", "theora"].includes(normalizedFormat);
-}
-
-export const CREATIVE_COMMONS_URLS = { CC0_CANONICAL, CCBY_CANONICAL, PDM_CANONICAL };
+\n
