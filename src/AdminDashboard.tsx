@@ -90,7 +90,8 @@ export default function AdminDashboard() {
     event.preventDefault(); setRightsBusy(true); setRightsMessage("");
     try {
       const evidence = {
-        title: rightsDraft.title.trim(),\n        reviewer: rightsDraft.reviewer.trim(),
+        title: rightsDraft.title.trim(),
+        reviewer: rightsDraft.reviewer.trim(),
         rights_authority_evidence: rightsDraft.rights_authority_evidence.trim(),
         license_text: rightsDraft.license_text.trim(),
         file_inspection_note: rightsDraft.file_inspection_note.trim(),
