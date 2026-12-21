@@ -134,6 +134,7 @@ test("Cinemeta metadata mapping keeps IMDb identity, artwork and title-specific 
 test("artwork proxy accepts only known HTTPS image hosts", () => {
   assert.equal(isAllowedArtworkUrl("https://images.metahub.space/poster/medium/tt0133093/img"), true);
   assert.equal(isAllowedArtworkUrl("https://upload.wikimedia.org/wikipedia/en/a/a9/Example.jpg"), true);
+  assert.equal(isAllowedArtworkUrl("https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1.jpg"), true);
   assert.equal(isAllowedArtworkUrl("http://images.metahub.space/poster.jpg"), false);
   assert.equal(isAllowedArtworkUrl("https://evil.example/poster.jpg"), false);
   assert.equal(isAllowedArtworkUrl("https://images.metahub.space.evil.example/poster.jpg"), false);
