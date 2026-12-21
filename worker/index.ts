@@ -587,7 +587,7 @@ async function searchAniListAnime(url: URL): Promise<Response> {
     const response = await fetch("https://graphql.anilist.co", {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json", "User-Agent": "MovieFinder/0.1 (anime metadata discovery)" },
-      body: JSON.stringify({ query: gql, variables: { search: query, page } }),
+      body: JSON.stringify({ query: gql, variables: { search: query || null, page } }),
     });
     if (!response.ok) return error("Anime metadata is temporarily unavailable. Please try again.", 502);
     const payload = await response.json() as any;
