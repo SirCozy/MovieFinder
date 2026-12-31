@@ -100,6 +100,10 @@ test("provider resolver does not call Watchmode outside configured territories",
     const payload = await response.json();
     assert.equal(payload.status, "territory_not_enabled");
     assert.deepEqual(payload.providers, []);
+    assert.match(payload.message, /not enabled for this country/i);
+    assert.doesNotMatch(payload.message, /temporarily unavailable|outage|try again later/i);
+    assert.equal(response.headers.get("X-Debug-Regions-Count"), "3");
+    assert.equal(response.headers.get("X-Debug-Guard"), "territory_not_enabled");
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -152,6 +156,8 @@ test("upstream Watchmode failures return temporarily_unavailable and log safe di
     const payload = await response.json();
     assert.equal(payload.status, "temporarily_unavailable");
     assert.equal(payload.territory, "US");
+    assert.equal(response.headers.get("X-Debug-Regions-Count"), "3");
+    assert.equal(response.headers.get("X-Debug-Guard"), "watchmode");
     assert.deepEqual(payload.providers, []);
     assert.equal(warnings.length, 1);
     assert.deepEqual(warnings[0][1], {
