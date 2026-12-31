@@ -32,7 +32,8 @@ export function getProviderTerritory(request: Request): string | null {
   return /^[A-Z]{2}$/.test(country) ? country : null;
 }
 export function configuredProviderRegions(value: unknown): string[] {
-  return Array.from(new Set(String(value || "").split(",").map(item => item.trim().toUpperCase())
+  return Array.from(new Set(String(value || "").split(",").map(item =>
+    item.trim().replace(/^["']+|["']+$/g, "").trim().toUpperCase())
     .filter(item => /^[A-Z]{2}$/.test(item))));
 }
 export function resolveExactAnimeTitle(results: unknown, title: string, year: string): number | null {
@@ -114,15 +115,41 @@ async function cachedResponse(request: Request, territory: string, producer: () 
   if (cache) { try { await cache.put(cacheKey, result.clone()); } catch { /* Cache is optional. */ } }
   return result;
 }
-async function watchmodeJson(url: URL, apiKey: string): Promise<any> {
-  const response = await fetch(url, {
-    headers: { "X-API-Key": apiKey, Accept: "application/json" },
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!response.ok) throw new Error(`Watchmode returned HTTP ${response.status}`);
-  return response.json();
+class WatchmodeRequestError extends Error {
+  constructor(
+    message: string,
+    readonly statusCode: number | null,
+    readonly endpoint: string,
+    readonly region: string,
+    readonly errorType: string,
+  ) {
+    super(message);
+    this.name = "WatchmodeRequestError";
+  }
 }
-async function findWatchmodeId(mediaType: string, id: string, params: URLSearchParams, apiKey: string): Promise<string | null> {
+async function watchmodeJson(url: URL, apiKey: string, region: string): Promise<any> {
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      headers: { "X-API-Key": apiKey, Accept: "application/json" },
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch (error) {
+    throw new WatchmodeRequestError("Watchmode network request failed", null, url.pathname, region,
+      error instanceof Error ? error.name : "UnknownError");
+  }
+  if (!response.ok) {
+    throw new WatchmodeRequestError("Watchmode returned an unsuccessful response", response.status,
+      url.pathname, region, "HttpError");
+  }
+  try {
+    return await response.json();
+  } catch (error) {
+    throw new WatchmodeRequestError("Watchmode returned invalid JSON", response.status, url.pathname,
+      region, error instanceof Error ? error.name : "ParseError");
+  }
+}
+async function findWatchmodeId(mediaType: string, id: string, params: URLSearchParams, apiKey: string, region: string): Promise<string | null> {
   if (mediaType === "movie" || mediaType === "tv") {
     const prefixed = id.match(/^tmdb-(movie|tv)-(\d{1,12})$/);
     const numeric = id.match(/^(\d{1,12})$/);
@@ -138,7 +165,7 @@ async function findWatchmodeId(mediaType: string, id: string, params: URLSearchP
   searchUrl.searchParams.set("search_field", "name");
   searchUrl.searchParams.set("search_value", title);
   searchUrl.searchParams.set("types", "movie,tv_series,tv_movie,tv_special,tv_miniseries");
-  const search = await watchmodeJson(searchUrl, apiKey);
+  const search = await watchmodeJson(searchUrl, apiKey, region);
   const match = resolveExactAnimeTitle(search?.title_results, title, year);
   return match ? String(match) : null;
 }
@@ -150,11 +177,11 @@ async function discoverProviders(request: Request, env: ProviderEnv, mediaType: 
   if (!enabledRegions.includes(territory)) return json({ status: "territory_not_enabled", territory, providers: [], message: "Free streaming availability is not enabled for this country yet." });
   return cachedResponse(request, territory, async () => {
     try {
-      const titleId = await findWatchmodeId(mediaType, id, new URL(request.url).searchParams, env.WATCHMODE_API_KEY!);
+      const titleId = await findWatchmodeId(mediaType, id, new URL(request.url).searchParams, env.WATCHMODE_API_KEY!, territory);
       if (!titleId) return json({ status: "no_match", territory, providers: [], message: "We could not confirm an exact streaming-catalogue match for this title." });
       const sourcesUrl = new URL(`https://api.watchmode.com/v1/title/${encodeURIComponent(titleId)}/sources/`);
       sourcesUrl.searchParams.set("regions", territory);
-      const rows = await watchmodeJson(sourcesUrl, env.WATCHMODE_API_KEY!);
+      const rows = await watchmodeJson(sourcesUrl, env.WATCHMODE_API_KEY!, territory);
       const providers = filterFreeProviderRows(rows, territory);
       return json({
         status: providers.length ? "available" : "no_free_provider",
@@ -163,7 +190,17 @@ async function discoverProviders(request: Request, env: ProviderEnv, mediaType: 
         message: providers.length ? "" : "No verified free streaming provider was found for this title in your country.",
         attribution: { label: "Streaming availability by Watchmode", url: "https://www.watchmode.com/" },
       }, 200, true);
-    } catch {
+    } catch (error) {
+      const diagnostic = error instanceof WatchmodeRequestError ? error : new WatchmodeRequestError(
+        "Unexpected provider resolver failure", null, "provider-resolver", territory,
+        error instanceof Error ? error.name : "UnknownError",
+      );
+      console.warn("[MovieFinder] Watchmode request failed", {
+        statusCode: diagnostic.statusCode,
+        endpoint: diagnostic.endpoint,
+        region: diagnostic.region,
+        errorType: diagnostic.errorType,
+      });
       return json({ status: "temporarily_unavailable", territory, providers: [], detail: "Streaming availability could not be checked right now. Please try again later.", message: "Streaming availability could not be checked right now. Please try again later." }, 503);
     }
   });
