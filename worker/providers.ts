@@ -116,15 +116,17 @@ async function cachedResponse(request: Request, territory: string, producer: () 
   return result;
 }
 class WatchmodeRequestError extends Error {
-  constructor(
-    message: string,
-    readonly statusCode: number | null,
-    readonly endpoint: string,
-    readonly region: string,
-    readonly errorType: string,
-  ) {
+  readonly statusCode: number | null;
+  readonly endpoint: string;
+  readonly region: string;
+  readonly errorType: string;
+  constructor(message: string, statusCode: number | null, endpoint: string, region: string, errorType: string) {
     super(message);
     this.name = "WatchmodeRequestError";
+    this.statusCode = statusCode;
+    this.endpoint = endpoint;
+    this.region = region;
+    this.errorType = errorType;
   }
 }
 async function watchmodeJson(url: URL, apiKey: string, region: string): Promise<any> {
