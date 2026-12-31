@@ -1,6 +1,6 @@
 import { inspectDerivativeOrRemaster } from "./file-rights.ts";
 
-const NON_FEATURE_PATTERN = /\b(review(?:s|ed)?|interview(?:s)?|podcast(?:s)?|vr|virtual reality|special features?|bonus features?|making of|behind[ ._-]?the[ ._-]?scenes|featurette|commentary|trailer|teaser|preview|promo(?:tional)?|clip(?:s)?|short film|deleted scenes?|bloopers?|press junket)\b/i;
+const NON_FEATURE_PATTERN = /\b(review(?:s|ed)?|interview(?:s)?|podcast(?:s)?|vr|virtual reality|special features?|bonus features?|making of|behind[ ._-]?the[ ._-]?scenes|featurette|commentary|trailer|teaser|preview|promo(?:tional)?|clip(?:s)?|short film|deleted[ ._-]?scenes?|bloopers?|press junket)\b/i;
 
 export function parseArchiveRuntimeSeconds(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value) && value > 0) {
