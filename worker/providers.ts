@@ -17,17 +17,22 @@ const SECURITY_HEADERS = {
   "Referrer-Policy": "strict-origin-when-cross-origin",
 };
 type ProviderDebugGuard = "territory_not_enabled" | "watchmode" | "error";
-const json = (body: unknown, status = 200, cache = false, debug?: { regionsCount: number; guard: ProviderDebugGuard }) => Response.json(body, {
-  status,
-  headers: {
-    ...SECURITY_HEADERS,
-    "Cache-Control": cache ? "public, max-age=300, s-maxage=21600" : "no-store",
-    ...(debug ? {
-      "X-Debug-Regions-Count": String(debug.regionsCount),
-      "X-Debug-Guard": debug.guard,
-    } : {}),
+const json = (body: unknown, status = 200, cache = false, debug?: { regionsCount: number; guard: ProviderDebugGuard }) => Response.json(
+  debug && body && typeof body === "object" && !Array.isArray(body)
+    ? { ...(body as Record<string, unknown>), debug_guard: debug.guard, debug_regions_count: debug.regionsCount }
+    : body,
+  {
+    status,
+    headers: {
+      ...SECURITY_HEADERS,
+      "Cache-Control": cache ? "public, max-age=300, s-maxage=21600" : "no-store",
+      ...(debug ? {
+        "X-Debug-Regions-Count": String(debug.regionsCount),
+        "X-Debug-Guard": debug.guard,
+      } : {}),
+    },
   },
-});
+);
 const normalizeTitle = (value: unknown) => String(value || "").normalize("NFKD")
   .replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/&/g, " and ")
   .replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
