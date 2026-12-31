@@ -1,6 +1,6 @@
 import { inspectDerivativeOrRemaster } from "./file-rights.ts";
 
-const NON_FEATURE_PATTERN = /\\b(review(?:s|ed)?|interview(?:s)?|podcast(?:s)?|vr|virtual reality|special features?|bonus features?|making of|behind[ ._-]?the[ ._-]?scenes|featurette|commentary|trailer|teaser|preview|promo(?:tional)?|clip(?:s)?|short film|deleted scenes?|bloopers?|press junket)\\b/i;
+const NON_FEATURE_PATTERN = /\b(review(?:s|ed)?|interview(?:s)?|podcast(?:s)?|vr|virtual reality|special features?|bonus features?|making of|behind[ ._-]?the[ ._-]?scenes|featurette|commentary|trailer|teaser|preview|promo(?:tional)?|clip(?:s)?|short film|deleted scenes?|bloopers?|press junket)\b/i;
 
 export function parseArchiveRuntimeSeconds(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value) && value > 0) {
@@ -9,27 +9,27 @@ export function parseArchiveRuntimeSeconds(value: unknown): number | null {
   }
   const raw = String(value ?? "").trim();
   if (!raw) return null;
-  if (/^\\d+(?:\\.\\d+)?$/.test(raw)) {
+  if (/^\d+(?:\.\d+)?$/.test(raw)) {
     const numeric = Number(raw);
     if (!Number.isFinite(numeric) || numeric <= 0) return null;
     return numeric > 1000 ? Math.round(numeric / 1000) : Math.round(numeric * 60);
   }
-  const clock = raw.match(/^(?:(\\d{1,2}):)?(\\d{1,2}):(\\d{2})$/);
+  const clock = raw.match(/^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})$/);
   if (clock) return Number(clock[1] || 0) * 3600 + Number(clock[2]) * 60 + Number(clock[3]);
-  const minutes = raw.match(/(\\d+(?:\\.\\d+)?)\\s*(?:min|minutes?)\\b/i);
+  const minutes = raw.match(/(\d+(?:\.\d+)?)\s*(?:min|minutes?)\b/i);
   if (minutes) return Math.round(Number(minutes[1]) * 60);
-  const hours = raw.match(/(\\d+(?:\\.\\d+)?)\\s*(?:hours?|hrs?)\\b/i);
+  const hours = raw.match(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\b/i);
   if (hours) return Math.round(Number(hours[1]) * 3600);
   return null;
 }
 
 function normalizedTitle(value: unknown): string {
-  return String(value || "").normalize("NFKD").replace(/[\\u0300-\\u036f]/g, "")
-    .toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim().replace(/\\s+/g, " ");
+  return String(value || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
 }
 
 function firstYear(value: unknown): string {
-  return String(value ?? "").match(/(?:18|19|20|21)\\d{2}/)?.[0] || "";
+  return String(value ?? "").match(/(?:18|19|20|21)\d{2}/)?.[0] || "";
 }
 
 export function inspectArchiveFeatureFilm(input: {
