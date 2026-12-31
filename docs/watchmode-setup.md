@@ -16,7 +16,7 @@ The free Developer plan's non-commercial restriction needs to be assessed agains
 - Movie and TV IDs are resolved directly from the existing TMDB identifiers.
 - AniList IDs are not Watchmode IDs. Anime is matched by exact normalized title and release year; ambiguous or missing matches return no providers.
 - Only Watchmode `free`, `sub`, `rent`, and `buy` rows for the exact Cloudflare country are returned.
-- Only HTTPS, title-specific `web_url` destinations are exposed. Root provider homepages are discarded. MovieFinder sends the viewer to the provider; it never proxies, caches, or serves video bytes.
+- Only HTTPS, title-specific `web_url` destinations are exposed. Root provider homepages and Watchmode URLs are discarded. Watchmode is a behind-the-scenes data source, never a viewing destination. MovieFinder sends the viewer to the streaming provider; it never proxies, caches, or serves video bytes.
 - Responses are cached by request and territory for up to six hours at the edge.
 - Provider clicks are recorded as `provider_click`, separate from verified download events.
 - Missing API credentials or unconfigured territories return an unavailable state; the feature does not silently fall back to generic provider homepages.
