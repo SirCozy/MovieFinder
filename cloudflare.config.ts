@@ -1,5 +1,5 @@
 import { bindings, defineConfig, triggers } from "cf/config";
-import * as entrypoint from "./worker/index.ts" with { type: "cf-worker" };
+import * as entrypoint from "./worker/provider-router.ts" with { type: "cf-worker" };
 
 export default defineConfig(({ isPreview }) => ({
   worker: {
