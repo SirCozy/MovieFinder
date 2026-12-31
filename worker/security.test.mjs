@@ -463,7 +463,7 @@ test("Library of Congress film API returns candidates and sends identifiable JSO
     );
     const payload = await response.json();
     assert.equal(response.status, 200);
-    assert.equal(payload.provider_status.library_of_congress, "available");
+    assert.equal(payload.provider_status.library_of_congress, "connected");
     assert.equal(payload.provider_errors.library_of_congress, null);
     const candidate = payload.results.find(item => item.source === "library_of_congress");
     assert.ok(candidate);
@@ -672,12 +672,14 @@ test("Archive candidates survive a missing approved-file table and expose partia
         identifier: "night-of-the-living-dead-1968-english",
         title: "Night of the Living Dead",
         year: "1968",
+        mediatype: "movies",
+        runtime: "96 min",
         collection: ["publicdomainmovies"],
         rights: "Public Domain",
       }] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
     if (url.hostname === "archive.org" && url.pathname.startsWith("/metadata/")) {
-      return new Response(JSON.stringify({ metadata: { rights: "Public Domain", runtime: "96 min" }, files: [
+      return new Response(JSON.stringify({ metadata: { title: "Night of the Living Dead", year: "1968", mediatype: "movies", rights: "Public Domain", runtime: "96 min" }, files: [
         { name: "night-of-the-living-dead.mp4", format: "MPEG4", size: "1000000" },
       ] }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
