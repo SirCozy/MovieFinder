@@ -1013,7 +1013,11 @@ async function verifyArchiveFileReachability(identifier: string, filename: strin
 async function searchInternetArchiveCandidates(query: string, year: string, env: Env, mediaType: string | null = null, externalId: string | null = null, territory: string | null = null) {
   const search = new URL("https://archive.org/advancedsearch.php");
   const safeQuery = query.replace(/["\\\\]/g, " ").replace(/[():]/g, " ").trim();
-  search.searchParams.set("q", `mediatype:movies AND title:"${safeQuery}"${year ? ` AND year:${year}` : ""}`);
+  const titleTerms = safeQuery.split(/\s+/).filter(Boolean).slice(0, 8).join(" AND ");
+  const archiveQuery = mediaType === "movie"
+    ? `mediatype:movies AND title:"${safeQuery}"${year ? ` AND year:${year}` : ""}`
+    : `mediatype:movies AND (title:"${safeQuery}" OR title:(${titleTerms}))`;
+  search.searchParams.set("q", archiveQuery);
   for (const field of ["identifier", "title", "year", "mediatype", "runtime", "description", "licenseurl", "rights", "collection"]) search.searchParams.append("fl[]", field);
   search.searchParams.set("rows", "60");
   search.searchParams.set("page", "1");
@@ -1033,7 +1037,10 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
     const candidateTitle = normalizeTitle(title);
     const candidateYear = String(doc.year || "").match(/(?:18|19|20|21)\d{2}/)?.[0] || "";
     const yearMismatch = Boolean(year && candidateYear && candidateYear !== year);
-    const titleMatch = isExactTitleMatch(query, title, year, doc.year) && (!year || candidateYear === year);
+    const titleWords = normalizeTitle(query).split(" ").filter(Boolean);
+    const titleMatch = mediaType === "movie"
+      ? isExactTitleMatch(query, title, year, doc.year) && Boolean(year) && candidateYear === year
+      : isExactTitleMatch(query, title, year, doc.year) || (titleWords.length > 1 && titleWords.every(word => candidateTitle.includes(word)));
     if (!titleMatch) return [];
     const collections = (Array.isArray(doc.collection) ? doc.collection : doc.collection ? [doc.collection] : [])
       .map((value: unknown) => String(value).toLowerCase());
@@ -1065,7 +1072,9 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
   }));
 
   const withFiles = metadataResults.map(({ candidate, metadata, metadata_error }) => {
-    const contentValidation = inspectArchiveFeatureFilm({ query, year, searchDoc: candidate.doc, metadata });
+    const contentValidation = mediaType === "movie"
+      ? inspectArchiveFeatureFilm({ query, year, searchDoc: candidate.doc, metadata })
+      : { accepted: Boolean(metadata && !metadata_error), reason_code: metadata_error ? "archive_metadata_unavailable" : null, runtime_seconds: null };
     const files = contentValidation.accepted ? candidateVideoFiles(metadata?.files || []).filter(file => isArchiveFeatureFilmFile(file.name)) : [];
     const runtimeSeconds = contentValidation.runtime_seconds;
     const licenseValue = candidate.doc.licenseurl || candidate.doc.rights || metadata?.metadata?.licenseurl || metadata?.metadata?.rights;
@@ -1218,7 +1227,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
       year: candidate.doc.year || null,
       collection: candidate.collections,
       runtime_seconds: runtimeSeconds,
-      content_verification: { status: item.contentValidation.accepted ? "feature_film_candidate" : "rejected", reason_code: item.contentValidation.reason_code, runtime_seconds: runtimeSeconds, media_type: item.metadata?.metadata?.mediatype || candidate.doc.mediatype || null, description: String(item.metadata?.metadata?.description || item.metadata?.description || "").slice(0, 1200) },
+      content_verification: { status: mediaType !== "movie" ? "not_applicable" : item.contentValidation.accepted ? "feature_film_candidate" : "rejected", reason_code: item.contentValidation.reason_code, runtime_seconds: runtimeSeconds, media_type: item.metadata?.metadata?.mediatype || candidate.doc.mediatype || null, description: String(item.metadata?.metadata?.description || item.metadata?.description || "").slice(0, 1200) },
       file_count: reviewedFiles.length,
       score: candidate.score,
       rejection_reason: verified ? null : approvalLookupError || (item as any).verification_result?.reason_code || reason || (fileIds.size ? "approved_file_not_in_current_archive_listing" : "rights_review_required"),
