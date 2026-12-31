@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inspectArchiveFeatureFilm, parseArchiveRuntimeSeconds } from "./archive-validation.ts";
+import { inspectArchiveFeatureFilm, isArchiveFeatureFilmFile, parseArchiveRuntimeSeconds } from "./archive-validation.ts";
 
 const base = {
   query: "Spider-Man: Homecoming",
@@ -58,4 +58,11 @@ test("parses Archive runtime formats conservatively", () => {
   assert.equal(parseArchiveRuntimeSeconds("2 hours"), 7200);
   assert.equal(parseArchiveRuntimeSeconds("2 minutes"), 120);
   assert.equal(parseArchiveRuntimeSeconds(""), null);
+});
+
+test("rejects trailer and special-feature filenames", () => {
+  assert.equal(isArchiveFeatureFilmFile("Spider-Man.Homecoming.2017.1080p.mp4"), true);
+  for (const filename of ["trailer.mp4", "interview.mp4", "behind_the_scenes.mp4", "commentary.webm", "deleted-scenes.mp4", "promo-clip.mp4"]) {
+    assert.equal(isArchiveFeatureFilmFile(filename), false, filename);
+  }
 });
