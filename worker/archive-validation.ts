@@ -4,7 +4,7 @@ const NON_FEATURE_PATTERN = /\b(review(?:s|ed)?|interview(?:s)?|podcast(?:s)?|vr
 
 export function parseArchiveRuntimeSeconds(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-    if (value > 1000) return Math.round(value / 1000);
+    if (value > 86400) return Math.round(value / 1000);
     return value <= 600 ? Math.round(value * 60) : Math.round(value);
   }
   const raw = String(value ?? "").trim();
@@ -12,7 +12,7 @@ export function parseArchiveRuntimeSeconds(value: unknown): number | null {
   if (/^\d+(?:\.\d+)?$/.test(raw)) {
     const numeric = Number(raw);
     if (!Number.isFinite(numeric) || numeric <= 0) return null;
-    return numeric > 1000 ? Math.round(numeric / 1000) : Math.round(numeric * 60);
+    return numeric > 86400 ? Math.round(numeric / 1000) : numeric > 600 ? Math.round(numeric) : Math.round(numeric * 60);
   }
   const clock = raw.match(/^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})$/);
   if (clock) return Number(clock[1] || 0) * 3600 + Number(clock[2]) * 60 + Number(clock[3]);
