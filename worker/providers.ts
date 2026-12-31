@@ -49,6 +49,7 @@ export function normalizeProviderUrl(value: unknown): string | null {
     const url = new URL(String(value || ""));
     if (url.protocol !== "https:" || url.username || url.password || url.port && url.port !== "443") return null;
     if (!url.hostname.includes(".") || url.pathname === "/" || url.pathname.length < 2) return null;
+    if (url.hostname === "watchmode.com" || url.hostname.endsWith(".watchmode.com")) return null;
     return url.toString();
   } catch { return null; }
 }
