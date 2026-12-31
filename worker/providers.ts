@@ -56,13 +56,13 @@ export function filterFreeProviderRows(rows: unknown, territory: string) {
   if (!Array.isArray(rows)) return [];
   const unique = new Set<string>();
   return rows.flatMap((row: any) => {
-    if (!row || row.type !== "free" || row.region !== territory) return [];
+    if (!row || !["free", "sub", "rent", "buy"].includes(String(row.type || "")) || row.region !== territory) return [];
     const url = normalizeProviderUrl(row.web_url);
     const name = String(row.name || "").trim().slice(0, 80);
     const id = Number(row.source_id ?? row.id);
     if (!url || !name || !Number.isSafeInteger(id) || id < 1 || unique.has(url)) return [];
     unique.add(url);
-    return [{ id, name, url, type: "free", region: territory }];
+    return [{ id, name, url, type: row.type, region: territory }];
   });
 }
 async function sha256(value: string): Promise<string> {
