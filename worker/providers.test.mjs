@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { filterFreeProviderRows, getProviderTerritory, handleProviderRequest, resolveExactAnimeTitle } from "./providers.ts";
+import { configuredProviderRegions, filterFreeProviderRows, getProviderTerritory, handleProviderRequest, resolveExactAnimeTitle } from "./providers.ts";
 
 function fakeDb() {
   const writes = [];
@@ -101,4 +101,68 @@ test("provider resolver does not call Watchmode outside configured territories",
     assert.equal(payload.status, "territory_not_enabled");
     assert.deepEqual(payload.providers, []);
   } finally { globalThis.fetch = originalFetch; }
+});
+
+
+test("configured Watchmode regions trim whitespace and surrounding quotes", () => {
+  assert.deepEqual(configuredProviderRegions('  "us, GB, ca"  '), ["US", "GB", "CA"]);
+  assert.deepEqual(configuredProviderRegions("'us', \"GB\", CA"), ["US", "GB", "CA"]);
+});
+
+test("supported detected territory is queried without changing the viewer territory", async () => {
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    requests.push(url);
+    if (url.pathname === "/v1/search/") return new Response(JSON.stringify({
+      title_results: [{ id: 987, name: "Frieren", year: 2023, type: "tv_series" }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (url.pathname === "/v1/title/987/sources/") return new Response(JSON.stringify([
+      { source_id: 11, name: "Tubi", type: "free", region: "US", web_url: "https://tubitv.com/series/1/frieren" },
+    ]), { status: 200, headers: { "Content-Type": "application/json" } });
+    throw new Error("Unexpected Watchmode endpoint");
+  };
+  try {
+    const response = await handleProviderRequest(requestWithCountry(
+      "https://moviefinder.test/api/v1/providers/anime/anilist-123?title=Frieren&year=2023", "US",
+    ), { DB: fakeDb(), WATCHMODE_API_KEY: "test-key", WATCHMODE_REGIONS: ' "US, GB, CA" ' });
+    assert.ok(response);
+    assert.equal(response.status, 200);
+    const payload = await response.json();
+    assert.equal(payload.status, "available");
+    assert.equal(payload.territory, "US");
+    assert.deepEqual(payload.providers.map(provider => provider.name), ["Tubi"]);
+    assert.ok(requests.some(url => url.searchParams.get("regions") === "US"));
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("upstream Watchmode failures return temporarily_unavailable and log safe diagnostics", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalWarn = console.warn;
+  const warnings = [];
+  globalThis.fetch = async () => new Response("upstream unavailable", { status: 503 });
+  console.warn = (...args) => warnings.push(args);
+  try {
+    const response = await handleProviderRequest(requestWithCountry(
+      "https://moviefinder.test/api/v1/providers/anime/anilist-123?title=Frieren&year=2023", "US",
+    ), { DB: fakeDb(), WATCHMODE_API_KEY: "secret-test-key", WATCHMODE_REGIONS: "US,GB,CA" });
+    assert.ok(response);
+    assert.equal(response.status, 503);
+    const payload = await response.json();
+    assert.equal(payload.status, "temporarily_unavailable");
+    assert.equal(payload.territory, "US");
+    assert.deepEqual(payload.providers, []);
+    assert.equal(warnings.length, 1);
+    assert.deepEqual(warnings[0][1], {
+      statusCode: 503,
+      endpoint: "/v1/search/",
+      region: "US",
+      errorType: "HttpError",
+    });
+    assert.equal(JSON.stringify(warnings).includes("secret-test-key"), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.warn = originalWarn;
+  }
 });
