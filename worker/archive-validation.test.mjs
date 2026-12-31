@@ -61,8 +61,9 @@ test("parses Archive runtime formats conservatively", () => {
 });
 
 test("rejects trailer and special-feature filenames", () => {
-  assert.equal(isArchiveFeatureFilmFile("Spider-Man.Homecoming.2017.1080p.mp4"), true);
+  assert.equal(isArchiveFeatureFilmFile("Spider-Man.Homecoming.2017.1080p.mp4", "Spider-Man: Homecoming"), true);
+  assert.equal(isArchiveFeatureFilmFile("video.mp4", "Spider-Man: Homecoming"), false);
   for (const filename of ["trailer.mp4", "interview.mp4", "behind_the_scenes.mp4", "commentary.webm", "deleted-scenes.mp4", "promo-clip.mp4"]) {
-    assert.equal(isArchiveFeatureFilmFile(filename), false, filename);
+    assert.equal(isArchiveFeatureFilmFile(filename, "Spider-Man: Homecoming"), false, filename);
   }
 });
