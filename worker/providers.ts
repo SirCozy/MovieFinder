@@ -191,17 +191,21 @@ async function discoverProviders(request: Request, env: ProviderEnv, mediaType: 
         attribution: { label: "Streaming availability by Watchmode", url: "https://www.watchmode.com/" },
       }, 200, true);
     } catch (error) {
-      const diagnostic = error instanceof WatchmodeRequestError ? error : new WatchmodeRequestError(
-        "Unexpected provider resolver failure", null, "provider-resolver", territory,
-        error instanceof Error ? error.name : "UnknownError",
-      );
-      console.warn("[MovieFinder] Watchmode request failed", {
-        statusCode: diagnostic.statusCode,
-        endpoint: diagnostic.endpoint,
-        region: diagnostic.region,
-        errorType: diagnostic.errorType,
+      if (error instanceof WatchmodeRequestError) {
+        console.warn("[MovieFinder] Watchmode request failed", {
+          statusCode: error.statusCode,
+          endpoint: error.endpoint,
+          region: error.region,
+          errorType: error.errorType,
+        });
+        return json({ status: "temporarily_unavailable", territory, providers: [], detail: "Streaming availability could not be checked right now. Please try again later.", message: "Streaming availability could not be checked right now. Please try again later." }, 503);
+      }
+      console.error("[MovieFinder] Provider resolver failed", {
+        endpoint: new URL(request.url).pathname,
+        region: territory,
+        errorType: error instanceof Error ? error.name : "UnknownError",
       });
-      return json({ status: "temporarily_unavailable", territory, providers: [], detail: "Streaming availability could not be checked right now. Please try again later.", message: "Streaming availability could not be checked right now. Please try again later." }, 503);
+      return json({ status: "error", territory, providers: [], message: "Streaming availability could not be checked right now." }, 500);
     }
   });
 }
