@@ -1013,7 +1013,6 @@ async function verifyArchiveFileReachability(identifier: string, filename: strin
 async function searchInternetArchiveCandidates(query: string, year: string, env: Env, mediaType: string | null = null, externalId: string | null = null, territory: string | null = null) {
   const search = new URL("https://archive.org/advancedsearch.php");
   const safeQuery = query.replace(/["\\\\]/g, " ").replace(/[():]/g, " ").trim();
-  const titleTerms = safeQuery.split(/\s+/).filter(Boolean).slice(0, 8).join(" AND ");
   search.searchParams.set("q", `mediatype:movies AND title:"${safeQuery}"${year ? ` AND year:${year}` : ""}`);
   for (const field of ["identifier", "title", "year", "mediatype", "runtime", "description", "licenseurl", "rights", "collection"]) search.searchParams.append("fl[]", field);
   search.searchParams.set("rows", "60");
@@ -1025,7 +1024,6 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
   if (!response.ok) throw new Error("Internet Archive returned an error.");
   const payload = await response.json() as any;
   const docs = Array.isArray(payload?.response?.docs) ? payload.response.docs : [];
-  const wantedTitle = normalizeTitle(query);
   const seen = new Set<string>();
   const ranked = docs.flatMap((doc: any) => {
     const identifier = String(doc.identifier || "").trim();
@@ -1436,7 +1434,7 @@ async function searchDownloadCandidates(url: URL, env: Env, requesterTerritory: 
   if (query.length < 2 || query.length > 120 || (year && !/^(18|19|20|21)\d{2}$/.test(year))) return error("Enter a valid title and optional four-digit release year.", 422);
   if (externalId && (mediaType === "movie" || mediaType === "tv")) {
     const blockedTitle = await env.DB.prepare("SELECT id FROM rights_source_blocks WHERE provider='tmdb' AND provider_item_id=? AND active=1 LIMIT 1").bind(externalId).first<{id:number}>();
-    if (blockedTitle) return json({ provider_status: { internet_archive: "available", library_of_congress: "available", wikimedia_commons: "available" }, provider_errors: {}, results: [], note: "This title's MovieFinder source links are temporarily disabled while a rights report is reviewed." });
+    if (blockedTitle) return json({ provider_status: { internet_archive: "connected", library_of_congress: "connected", wikimedia_commons: "connected" }, provider_search_status: { internet_archive: "not_run_rights_block", library_of_congress: "not_run_rights_block", wikimedia_commons: "not_run_rights_block" }, provider_errors: {}, results: [], note: "This title's MovieFinder source links are temporarily disabled while a rights report is reviewed." });
   }
   const [archive, loc, commons] = await Promise.allSettled([
     searchInternetArchiveCandidates(query, year, env, mediaType, externalId, requesterTerritory),
