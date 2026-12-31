@@ -76,8 +76,10 @@ export function inspectArchiveFeatureFilm(input: {
   return { accepted: true, reason_code: null, runtime_seconds: runtimeSeconds };
 }
 
-export function isArchiveFeatureFilmFile(filename: unknown): boolean {
+export function isArchiveFeatureFilmFile(filename: unknown, expectedTitle: unknown): boolean {
   const value = String(filename || "");
-  return Boolean(value) && !NON_FEATURE_PATTERN.test(value) &&
-    !inspectDerivativeOrRemaster({ filename: value }).flagged;
+  const fileWords = normalizedTitle(value.replace(/\\.[^.]+$/, "")).split(" ").filter(Boolean);
+  const titleWords = normalizedTitle(expectedTitle).split(" ").filter(Boolean);
+  return Boolean(value) && titleWords.length > 0 && titleWords.every(word => fileWords.includes(word)) &&
+    !NON_FEATURE_PATTERN.test(value) && !inspectDerivativeOrRemaster({ filename: value }).flagged;
 }
