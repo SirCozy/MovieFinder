@@ -42,9 +42,11 @@ test("free, subscription, rental and purchase options survive only for the reque
     { source_id: 3, name: "Netflix", type: "sub", region: "NG", web_url: "https://www.netflix.com/title/123" },
     { source_id: 4, name: "YouTube", type: "free", region: "NG", web_url: "https://youtube.com/" },
     { source_id: 5, name: "Unsafe", type: "free", region: "NG", web_url: "http://example.com/watch/123" },
+    { source_id: 6, name: "Rental", type: "rent", region: "NG", web_url: "https://example.com/movie/123/rent" },
+    { source_id: 7, name: "Purchase", type: "buy", region: "NG", web_url: "https://example.com/movie/123/buy" },
   ], "NG");
-  assert.deepEqual(providers.map(provider => provider.name), ["Plex", "Netflix"]);
-  assert.deepEqual(providers.map(provider => provider.type), ["free", "sub"]);
+  assert.deepEqual(providers.map(provider => provider.name), ["Plex", "Netflix", "Rental", "Purchase"]);
+  assert.deepEqual(providers.map(provider => provider.type), ["free", "sub", "rent", "buy"]);
 });
 
 test("provider resolver uses Cloudflare territory, title-specific matches, and records click events separately", async () => {
