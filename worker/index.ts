@@ -1,4 +1,5 @@
 import { evaluateCreativeCommonsEvidence, inspectDerivativeOrRemaster, isSafeEvidenceUrl } from "./file-rights.ts";
+import { inspectArchiveFeatureFilm } from "./archive-validation.ts";
 import { evaluateRegistryAutoReview } from "./auto-review.ts";
 import { evaluateTerritoryEligibility } from "./rights-eligibility.ts";
 interface D1Result<T = Record<string, unknown>> {
@@ -1013,8 +1014,8 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
   const search = new URL("https://archive.org/advancedsearch.php");
   const safeQuery = query.replace(/["\\\\]/g, " ").replace(/[():]/g, " ").trim();
   const titleTerms = safeQuery.split(/\s+/).filter(Boolean).slice(0, 8).join(" AND ");
-  search.searchParams.set("q", `mediatype:movies AND (title:"${safeQuery}" OR title:(${titleTerms}))`);
-  for (const field of ["identifier", "title", "year", "licenseurl", "rights", "collection"]) search.searchParams.append("fl[]", field);
+  search.searchParams.set("q", `mediatype:movies AND title:"${safeQuery}"${year ? ` AND year:${year}` : ""}`);
+  for (const field of ["identifier", "title", "year", "mediatype", "runtime", "description", "licenseurl", "rights", "collection"]) search.searchParams.append("fl[]", field);
   search.searchParams.set("rows", "60");
   search.searchParams.set("page", "1");
   search.searchParams.set("output", "json");
@@ -1025,7 +1026,6 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
   const payload = await response.json() as any;
   const docs = Array.isArray(payload?.response?.docs) ? payload.response.docs : [];
   const wantedTitle = normalizeTitle(query);
-  const titleWords = wantedTitle.split(" ").filter(Boolean);
   const seen = new Set<string>();
   const ranked = docs.flatMap((doc: any) => {
     const identifier = String(doc.identifier || "").trim();
@@ -1035,8 +1035,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
     const candidateTitle = normalizeTitle(title);
     const candidateYear = String(doc.year || "").match(/(?:18|19|20|21)\d{2}/)?.[0] || "";
     const yearMismatch = Boolean(year && candidateYear && candidateYear !== year);
-    const titleMatch = isExactTitleMatch(query, title, year, doc.year)
-      || (titleWords.length > 1 && titleWords.every(word => candidateTitle.includes(word)));
+    const titleMatch = isExactTitleMatch(query, title, year, doc.year) && (!year || candidateYear === year);
     if (!titleMatch) return [];
     const collections = (Array.isArray(doc.collection) ? doc.collection : doc.collection ? [doc.collection] : [])
       .map((value: unknown) => String(value).toLowerCase());
@@ -1068,27 +1067,17 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
   }));
 
   const withFiles = metadataResults.map(({ candidate, metadata, metadata_error }) => {
-    const files = candidateVideoFiles(metadata?.files || []);
-    const rawRuntime = metadata?.metadata?.runtime ?? metadata?.metadata?.length ?? candidate.doc.runtime ?? null;
-    const runtimeText = rawRuntime === null ? "" : String(rawRuntime);
-    const runtimeSeconds = (() => {
-      const numeric = Number(runtimeText);
-      if (Number.isFinite(numeric) && numeric > 0) return numeric > 1000 ? numeric / 1000 : numeric;
-      const clock = runtimeText.match(/(?:(\d+):)?(\d{1,2}):(\d{2})/);
-      if (clock) return (Number(clock[1] || 0) * 3600) + (Number(clock[2]) * 60) + Number(clock[3]);
-      const minutes = runtimeText.match(/(\d+(?:\.\d+)?)\s*(?:min|minutes?)/i);
-      return minutes ? Number(minutes[1]) * 60 : null;
-    })();
+    const contentValidation = inspectArchiveFeatureFilm({ query, year, searchDoc: candidate.doc, metadata });
+    const files = contentValidation.accepted ? candidateVideoFiles(metadata?.files || []) : [];
+    const runtimeSeconds = contentValidation.runtime_seconds;
     const licenseValue = candidate.doc.licenseurl || candidate.doc.rights || metadata?.metadata?.licenseurl || metadata?.metadata?.rights;
     const license = normalizeLicense(licenseValue);
-    const reason = candidate.yearMismatch ? "year_mismatch"
-      : candidate.trailerCollection ? "trailer_collection"
-      : metadata_error ? metadata_error
-      : !metadata ? "metadata_unavailable"
+    const reason = metadata_error ? metadata_error
+      : !contentValidation.accepted ? contentValidation.reason_code
       : !files.length ? "no_supported_video_file"
       : !licenseValue ? "missing_license_metadata"
       : null;
-    return { candidate, files, runtimeSeconds, license, reason, metadata_error, metadata };
+    return { candidate, files, runtimeSeconds, license, reason, metadata_error, metadata, contentValidation };
   });
 
 
@@ -1102,7 +1091,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
       if (registry) {
         for (const item of withFiles) {
           const candidateYear = Number(item.candidate.candidateYear || 0);
-          if (normalizeTitle(item.candidate.title) !== normalizeTitle(registry.canonical_title) || candidateYear !== Number(registry.release_year) || item.candidate.yearMismatch || item.candidate.trailerCollection || !item.metadata) continue;
+          if (normalizeTitle(item.candidate.title) !== normalizeTitle(registry.canonical_title) || candidateYear !== Number(registry.release_year) || !item.metadata || !item.contentValidation.accepted) continue;
           // Check the best four candidate files concurrently instead of serially.
           const reachability = new Map<string, {ok:boolean;reason_code:string|null}>();
           const blockedSource = await env.DB.prepare("SELECT id FROM rights_source_blocks WHERE provider='internet_archive' AND provider_item_id=? AND active=1 LIMIT 1")
@@ -1231,6 +1220,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
       year: candidate.doc.year || null,
       collection: candidate.collections,
       runtime_seconds: runtimeSeconds,
+      content_verification: { status: item.contentValidation.accepted ? "feature_film_candidate" : "rejected", reason_code: item.contentValidation.reason_code, runtime_seconds: runtimeSeconds, media_type: item.metadata?.metadata?.mediatype || candidate.doc.mediatype || null, description: String(item.metadata?.metadata?.description || item.metadata?.description || "").slice(0, 1200) },
       file_count: reviewedFiles.length,
       score: candidate.score,
       rejection_reason: verified ? null : approvalLookupError || (item as any).verification_result?.reason_code || reason || (fileIds.size ? "approved_file_not_in_current_archive_listing" : "rights_review_required"),
@@ -1482,14 +1472,14 @@ async function searchDownloadCandidates(url: URL, env: Env, requesterTerritory: 
         approvalLookupError ? "The approved-file database could not be checked. Downloads remain disabled until it is available." : null,
       ].filter(Boolean).join(" ") || null;
   return json({ providers, provider_status: {
-    internet_archive: archive.status === "rejected" ? "unavailable" : archivePartial ? "partial" : "available",
-    library_of_congress: loc.status === "fulfilled" ? "available" : "unavailable",
-    wikimedia_commons: commons.status === "fulfilled" ? "available" : "unavailable",
+    internet_archive: archive.status === "rejected" ? "unavailable" : archivePartial ? "partial" : "connected",
+    library_of_congress: loc.status === "fulfilled" ? "connected" : "unavailable",
+    wikimedia_commons: commons.status === "fulfilled" ? "connected" : "unavailable",
   }, provider_errors: {
     internet_archive: archiveError,
     library_of_congress: providerError(loc),
     wikimedia_commons: providerError(commons),
-  }, results, note: "Search matches are candidates, not permission to download. Direct download links appear only after a rights review confirms the exact file and license." });
+  }, provider_search_status: { internet_archive: archive.status === "fulfilled" ? (archiveResults.length ? "results_found" : "no_results") : "not_completed", library_of_congress: loc.status === "fulfilled" ? (loc.value.length ? "results_found" : "no_results") : "not_completed", wikimedia_commons: commons.status === "fulfilled" ? (commons.value.length ? "results_found" : "no_results") : "not_completed" }, results, note: "Provider connectivity is not title availability. Search matches are candidates, and direct downloads appear only after full-content and rights verification of the exact file." });
 }
 function automatedAnalyticsClient(userAgent: string): string | null {
   const value = userAgent.toLowerCase();
