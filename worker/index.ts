@@ -1075,7 +1075,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
     const contentValidation = mediaType === "movie"
       ? inspectArchiveFeatureFilm({ query, year, searchDoc: candidate.doc, metadata })
       : { accepted: Boolean(metadata && !metadata_error), reason_code: metadata_error ? "archive_metadata_unavailable" : null, runtime_seconds: null };
-    const files = contentValidation.accepted ? candidateVideoFiles(metadata?.files || []).filter(file => isArchiveFeatureFilmFile(file.name)) : [];
+    const files = contentValidation.accepted ? candidateVideoFiles(metadata?.files || []).filter(file => isArchiveFeatureFilmFile(file.name, candidate.title)) : [];
     const runtimeSeconds = contentValidation.runtime_seconds;
     const licenseValue = candidate.doc.licenseurl || candidate.doc.rights || metadata?.metadata?.licenseurl || metadata?.metadata?.rights;
     const license = normalizeLicense(licenseValue);
