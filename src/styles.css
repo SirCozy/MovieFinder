@@ -279,3 +279,7 @@
 .admin-tab-count{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 5px;border-radius:20px;background:#a33;color:white;font-size:12px}
 .rights-reports-panel{scroll-margin-top:20px}
 @media(max-width:560px){.admin-tabs{width:100%}.admin-tabs button{flex:1;justify-content:center}}
+
+
+/* Title-level free streaming providers */
+.provider-status{margin-top:14px}.provider-status>p{margin:8px 0}.provider-links{display:flex;flex-wrap:wrap;gap:9px;margin-top:12px}.provider-link{display:inline-flex;align-items:center;gap:8px;padding:10px 13px;border:1px solid #d9b57865;border-radius:6px;background:#211e1a;color:#f0d4a6;text-decoration:none;font-size:11px;font-weight:700}.provider-link:hover{border-color:#d9b578;background:#30291f}.provider-unavailable{color:#aaa!important}.provider-attribution{display:inline-block;margin-top:10px;color:#898891;font-size:10px}
