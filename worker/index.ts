@@ -1,5 +1,5 @@
 import { evaluateCreativeCommonsEvidence, inspectDerivativeOrRemaster, isSafeEvidenceUrl } from "./file-rights.ts";
-import { inspectArchiveFeatureFilm } from "./archive-validation.ts";
+import { inspectArchiveFeatureFilm, isArchiveFeatureFilmFile } from "./archive-validation.ts";
 import { evaluateRegistryAutoReview } from "./auto-review.ts";
 import { evaluateTerritoryEligibility } from "./rights-eligibility.ts";
 interface D1Result<T = Record<string, unknown>> {
@@ -1066,7 +1066,7 @@ async function searchInternetArchiveCandidates(query: string, year: string, env:
 
   const withFiles = metadataResults.map(({ candidate, metadata, metadata_error }) => {
     const contentValidation = inspectArchiveFeatureFilm({ query, year, searchDoc: candidate.doc, metadata });
-    const files = contentValidation.accepted ? candidateVideoFiles(metadata?.files || []) : [];
+    const files = contentValidation.accepted ? candidateVideoFiles(metadata?.files || []).filter(file => isArchiveFeatureFilmFile(file.name)) : [];
     const runtimeSeconds = contentValidation.runtime_seconds;
     const licenseValue = candidate.doc.licenseurl || candidate.doc.rights || metadata?.metadata?.licenseurl || metadata?.metadata?.rights;
     const license = normalizeLicense(licenseValue);
