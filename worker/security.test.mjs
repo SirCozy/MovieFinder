@@ -807,11 +807,13 @@ test("Nigeria territory eligibility is surfaced as a screening hint and never ap
         identifier: "old-film-ng-eligibility-test",
         title: "Old Film",
         year: "1968",
+        mediatype: "movies",
+        runtime: "90 min",
         collection: ["feature_films"],
       }] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
     if (url.hostname === "archive.org" && url.pathname.startsWith("/metadata/")) {
-      return new Response(JSON.stringify({ metadata: { runtime: "90 min" }, files: [
+      return new Response(JSON.stringify({ metadata: { title: "Old Film", year: "1968", mediatype: "movies", runtime: "90 min" }, files: [
         { name: "old-film.mp4", format: "MPEG4", size: "850000000" },
       ] }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
