@@ -16,11 +16,16 @@ const SECURITY_HEADERS = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "strict-origin-when-cross-origin",
 };
-const json = (body: unknown, status = 200, cache = false) => Response.json(body, {
+type ProviderDebugGuard = "territory_not_enabled" | "watchmode" | "error";
+const json = (body: unknown, status = 200, cache = false, debug?: { regionsCount: number; guard: ProviderDebugGuard }) => Response.json(body, {
   status,
   headers: {
     ...SECURITY_HEADERS,
     "Cache-Control": cache ? "public, max-age=300, s-maxage=21600" : "no-store",
+    ...(debug ? {
+      "X-Debug-Regions-Count": String(debug.regionsCount),
+      "X-Debug-Guard": debug.guard,
+    } : {}),
   },
 });
 const normalizeTitle = (value: unknown) => String(value || "").normalize("NFKD")
@@ -173,14 +178,17 @@ async function findWatchmodeId(mediaType: string, id: string, params: URLSearchP
 }
 async function discoverProviders(request: Request, env: ProviderEnv, mediaType: string, id: string): Promise<Response> {
   const territory = getProviderTerritory(request);
-  if (!territory) return json({ status: "territory_unknown", territory: null, providers: [], message: "Your viewing region could not be identified. Streaming availability cannot be checked right now." });
-  if (!env.WATCHMODE_API_KEY) return json({ status: "not_configured", territory, providers: [], message: "Free streaming availability is being prepared. Please check again later." });
+  if (!territory) return json({ status: "territory_unknown", territory: null, providers: [], message: "Your viewing region could not be identified. Streaming availability cannot be checked right now." }, 200, false, { regionsCount: 0, guard: "error" });
   const enabledRegions = configuredProviderRegions(env.WATCHMODE_REGIONS);
-  if (!enabledRegions.includes(territory)) return json({ status: "territory_not_enabled", territory, providers: [], message: "Free streaming availability is not enabled for this country yet." });
+  if (!env.WATCHMODE_API_KEY) return json({ status: "not_configured", territory, providers: [], message: "Free streaming availability is being prepared. Please check again later." }, 200, false, { regionsCount: enabledRegions.length, guard: "error" });
+  if (!enabledRegions.includes(territory)) {
+    // This is an intentional, non-outage response. Other discovery surfaces remain independent.
+    return json({ status: "territory_not_enabled", territory, providers: [], message: "Streaming availability is not enabled for this country yet." }, 200, false, { regionsCount: enabledRegions.length, guard: "territory_not_enabled" });
+  }
   return cachedResponse(request, territory, async () => {
     try {
       const titleId = await findWatchmodeId(mediaType, id, new URL(request.url).searchParams, env.WATCHMODE_API_KEY!, territory);
-      if (!titleId) return json({ status: "no_match", territory, providers: [], message: "We could not confirm an exact streaming-catalogue match for this title." });
+      if (!titleId) return json({ status: "no_match", territory, providers: [], message: "We could not confirm an exact streaming-catalogue match for this title." }, 200, false, { regionsCount: enabledRegions.length, guard: "watchmode" });
       const sourcesUrl = new URL(`https://api.watchmode.com/v1/title/${encodeURIComponent(titleId)}/sources/`);
       sourcesUrl.searchParams.set("regions", territory);
       const rows = await watchmodeJson(sourcesUrl, env.WATCHMODE_API_KEY!, territory);
@@ -191,7 +199,7 @@ async function discoverProviders(request: Request, env: ProviderEnv, mediaType: 
         providers,
         message: providers.length ? "" : "No verified free streaming provider was found for this title in your country.",
         attribution: { label: "Streaming availability by Watchmode", url: "https://www.watchmode.com/" },
-      }, 200, true);
+      }, 200, true, { regionsCount: enabledRegions.length, guard: "watchmode" });
     } catch (error) {
       if (error instanceof WatchmodeRequestError) {
         console.warn("[MovieFinder] Watchmode request failed", {
@@ -200,7 +208,7 @@ async function discoverProviders(request: Request, env: ProviderEnv, mediaType: 
           region: error.region,
           errorType: error.errorType,
         });
-        return json({ status: "temporarily_unavailable", territory, providers: [], detail: "Streaming availability could not be checked right now. Please try again later.", message: "Streaming availability could not be checked right now. Please try again later." }, 503);
+        return json({ status: "temporarily_unavailable", territory, providers: [], detail: "Streaming availability could not be checked right now. Please try again later.", message: "Streaming availability could not be checked right now. Please try again later." }, 503, false, { regionsCount: enabledRegions.length, guard: "watchmode" });
       }
       console.error("[MovieFinder] Provider resolver failed", {
         endpoint: new URL(request.url).pathname,
