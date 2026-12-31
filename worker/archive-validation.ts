@@ -55,7 +55,7 @@ export function inspectArchiveFeatureFilm(input: {
   const mediaTypes = [input.searchDoc.mediatype, record.mediatype]
     .flatMap(value => Array.isArray(value) ? value : [value])
     .map(value => String(value || "").toLowerCase());
-  if (mediaTypes.some(value => value && value !== "movies")) {
+  if (mediaTypes.length !== 2 || mediaTypes.some(value => value !== "movies")) {
     return { accepted: false, reason_code: "archive_media_type_mismatch", runtime_seconds: null };
   }
   const collections = [
