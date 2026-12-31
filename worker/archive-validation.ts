@@ -75,3 +75,9 @@ export function inspectArchiveFeatureFilm(input: {
   }
   return { accepted: true, reason_code: null, runtime_seconds: runtimeSeconds };
 }
+
+export function isArchiveFeatureFilmFile(filename: unknown): boolean {
+  const value = String(filename || "");
+  return Boolean(value) && !NON_FEATURE_PATTERN.test(value) &&
+    !inspectDerivativeOrRemaster({ filename: value }).flagged;
+}
