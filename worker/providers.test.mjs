@@ -35,7 +35,7 @@ test("anime resolver requires one exact title and year match", () => {
   assert.equal(resolveExactAnimeTitle([{ id: 9, name: "Frieren", year: 2023, type: "person" }], "Frieren", "2023"), null);
 });
 
-test("only free providers for the requested territory and title-specific HTTPS links survive", () => {
+test("free, subscription, rental and purchase options survive only for the requested territory with title-specific HTTPS links", () => {
   const providers = filterFreeProviderRows([
     { source_id: 1, name: "Plex", type: "free", region: "NG", web_url: "https://watch.plex.tv/movie/example" },
     { source_id: 2, name: "Tubi", type: "free", region: "US", web_url: "https://tubitv.com/movies/123/example" },
@@ -43,7 +43,8 @@ test("only free providers for the requested territory and title-specific HTTPS l
     { source_id: 4, name: "YouTube", type: "free", region: "NG", web_url: "https://youtube.com/" },
     { source_id: 5, name: "Unsafe", type: "free", region: "NG", web_url: "http://example.com/watch/123" },
   ], "NG");
-  assert.deepEqual(providers.map(provider => provider.name), ["Plex"]);
+  assert.deepEqual(providers.map(provider => provider.name), ["Plex", "Netflix"]);
+  assert.deepEqual(providers.map(provider => provider.type), ["free", "sub"]);
 });
 
 test("provider resolver uses Cloudflare territory, title-specific matches, and records click events separately", async () => {
